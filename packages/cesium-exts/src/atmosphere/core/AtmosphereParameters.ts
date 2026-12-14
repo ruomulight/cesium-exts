@@ -4,6 +4,11 @@ import type { AtmosphereQuality, AtmosphereResolution } from "./AtmosphereQualit
  * Hillaire 大气模型中的月球外观与光照参数。角度单位为弧度。
  */
 export interface HillaireMoonOptions {
+  /**
+   * 月相周期进度，0 和 1 为新月，0.25 上弦，0.5 满月，0.75 下弦。
+   * 省略或回调返回 undefined 时按真实日月位置计算。回调在渲染时读取。
+   */
+  phase?: number | (() => number | undefined);
   /** 月盘视半径（弧度），默认 `0.014`。 */
   angularRadius?: number;
   /** 月盘辐射亮度缩放系数；省略时按视半径与月面平均反照率自动推导。 */
@@ -107,6 +112,9 @@ export function resolveAtmosphereParameters(options: AtmosphereOptions): Atmosph
   }
 
   const moon = options.moon ?? {};
+  if (typeof moon.phase === "number" && (!Number.isFinite(moon.phase) || moon.phase < 0 || moon.phase > 1)) {
+    throw new RangeError("moon.phase must be between 0 and 1");
+  }
   const radius = moon.angularRadius ?? 0.014;
   if (!Number.isFinite(radius) || radius <= 0 || radius >= Math.PI / 2) {
     throw new RangeError("moon.angularRadius must be between 0 and π/2 radians");

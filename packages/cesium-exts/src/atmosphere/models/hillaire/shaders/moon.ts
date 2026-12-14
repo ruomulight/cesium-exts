@@ -9,6 +9,7 @@
 export const moonGLSL = `
 uniform vec3 u_moonDirection;
 uniform mat3 u_moonFixedToECEFInv;
+uniform float u_moonPhase;
 uniform float u_moonRadius;
 uniform float u_moonRadiance;
 uniform vec3 u_moonTint;
@@ -19,6 +20,13 @@ uniform highp sampler2D u_moonSurface;
 vec3 lunarDisc(vec3 view, vec3 sunlight, float angle, float pixelAngle, vec3 background) {
   float mask = 1.0 - smoothstep(u_moonRadius - pixelAngle, u_moonRadius, angle);
   if (mask <= 0.0) return background;
+  // 手动模式下让光源在视线与屏幕右方向构成的平面内转动，盈月右亮，亏月左亮。
+  if (u_moonPhase >= 0.0) {
+    vec3 right = czm_inverseViewRotation[0];
+    right = normalize(right - u_moonDirection * dot(right, u_moonDirection));
+    float cycle = 2.0 * PI * u_moonPhase;
+    sunlight = cos(cycle) * u_moonDirection + sin(cycle) * right;
+  }
   vec3 offset = view * dot(view, u_moonDirection) - u_moonDirection;
   float radius = sin(u_moonRadius);
   float chord = sqrt(max(0.0, radius * radius - dot(offset, offset)));
@@ -47,7 +55,9 @@ vec3 lunarGlow(vec3 origin, vec3 ray, vec3 sun, float angle, float start, float 
   float night = 1.0 - smoothstep(-0.1045, -0.0175, dot(up, sun));
   float rise = smoothstep(-0.05, 0.02, dot(up, moon));
   if (night * rise <= 0.0) return vec3(0.0);
-  float elongation = acos(clamp(dot(u_moonDirection, czm_sunDirectionWC), -1.0, 1.0));
+  float elongation = u_moonPhase < 0.0
+    ? acos(clamp(dot(u_moonDirection, czm_sunDirectionWC), -1.0, 1.0))
+    : 2.0 * PI * min(u_moonPhase, 1.0 - u_moonPhase);
   float phase = (sin(elongation) - elongation * cos(elongation)) / PI;
   float aureole = 1.0 + 15.0 * exp(-angle / 0.06);
   vec3 throughput;

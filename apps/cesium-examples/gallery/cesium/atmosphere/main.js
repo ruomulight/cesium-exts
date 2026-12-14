@@ -8,7 +8,6 @@ import { Pane } from "tweakpane";
 
 const viewer = new Cesium.Viewer("cesiumContainer", {
   animation: false,
-  timeline: false,
   baseLayerPicker: false,
   geocoder: false,
   homeButton: false,
@@ -29,10 +28,12 @@ const notice = document.getElementById("atmosphereStatus");
 const pane = new Pane({ title: "Hillaire 大气", container: document.getElementById("controls") });
 
 // 在赤道附近朝向晨昏线。高度单位为米，角度单位为度，时间为 UTC+8。
+const defaultFov = camera.frustum.fov;
 const views = {
   高空日落: { hour: 18.3, height: 35000, heading: 278, pitch: -7 },
   海上日出: { hour: 6.15, height: 1800, heading: 94, pitch: -2 },
   正午蓝天: { hour: 12, height: 8500, heading: 320, pitch: -7 },
+  月相特写: { hour: 19, height: 4800, heading: 89.65, pitch: 10.4, fov: 9 },
   月升: { hour: 19, height: 4800, heading: 96, pitch: 6 },
   近地轨道: { hour: 16.5, height: 650000, heading: 271, pitch: -27 },
   轨道日落: { hour: 18 + 58 / 60, height: 200000, heading: 281, pitch: -16 },
@@ -66,6 +67,7 @@ function setView() {
   const view = views[time.view];
   time.hour = view.hour;
   setHour();
+  camera.frustum.fov = view.fov ? Cesium.Math.toRadians(view.fov) : defaultFov;
   camera.setView({
     destination: Cesium.Cartesian3.fromDegrees(120, 0, view.height),
     orientation: {
@@ -109,9 +111,12 @@ const defaults = {
   blue: tints.冷白[2]
 };
 const params = { ...defaults };
+const initialPhase = { mode: "astronomy", value: 0.125, preset: "娥眉月", play: false, seconds: 20 };
+const phase = { ...initialPhase };
 
 function getMoonOptions() {
   const options = {
+    phase: () => (phase.mode === "manual" ? phase.value : undefined),
     angularRadius: params.angularRadius,
     displacementScale: params.displacementScale,
     skyGlowScale: params.skyGlowScale,
@@ -277,6 +282,87 @@ bind(light, "sun", "太阳圆盘");
 bind(light, "moon", "月球与辉光");
 bind(light, "multipleScattering", "多次散射");
 
+// 月相独立于昼夜时钟，手动拖动或选取预设时暂停演变。
+const phases = ["新月", "娥眉月", "上弦月", "盈凸月", "满月", "亏凸月", "下弦月", "残月"];
+const phaseFolder = pane.addFolder({ title: "月相控制", expanded: false });
+phaseFolder.addButton({ title: "查看月相特写" }).on("click", () => {
+  clock.shouldAnimate = false;
+  time.play = false;
+  time.view = "月相特写";
+  setView();
+});
+
+let lastPhaseTime;
+function syncPhase() {
+  const manual = phase.mode === "manual";
+  phasePreset.hidden = progress.hidden = evolve.hidden = period.hidden = !manual;
+  period.disabled = !phase.play;
+  lastPhaseTime = undefined;
+  scene.requestRender();
+}
+
+function setPhase(value) {
+  phase.value = value;
+  phase.play = false;
+  refresh(phaseFolder);
+  syncPhase();
+}
+
+phaseFolder
+  .addBinding(phase, "mode", {
+    label: "月相模式",
+    options: { 真实天文: "astronomy", 手动控制: "manual" }
+  })
+  .on("change", () => {
+    if (refreshing) return;
+    if (phase.mode === "astronomy") phase.play = false;
+    refresh(evolve);
+    syncPhase();
+  });
+const phasePreset = phaseFolder
+  .addBinding(phase, "preset", {
+    label: "月相预设",
+    options: [...phases, "连续"].map(text => ({ text, value: text }))
+  })
+  .on("change", () => {
+    if (refreshing) return;
+    const index = phases.indexOf(phase.preset);
+    if (index >= 0) setPhase(index / phases.length);
+  });
+const progress = phaseFolder
+  .addBinding(phase, "value", {
+    label: "月相进度",
+    min: 0,
+    max: 1,
+    format: value => value.toFixed(3)
+  })
+  .on("change", () => {
+    if (refreshing) return;
+    phase.preset = "连续";
+    setPhase(phase.value);
+  });
+const evolve = phaseFolder.addBinding(phase, "play", { label: "自动演变" }).on("change", () => {
+  if (refreshing) return;
+  if (phase.play) phase.preset = "连续";
+  refresh(phasePreset);
+  syncPhase();
+});
+const period = phaseFolder.addBinding(phase, "seconds", { label: "周期（秒）", min: 2, max: 120, step: 1 });
+
+const stopPhase = clock.onTick.addEventListener(() => {
+  if (!phase.play || phase.mode !== "manual" || !params.moon || !params.enabled) {
+    lastPhaseTime = undefined;
+    return;
+  }
+  const now = performance.now();
+  if (lastPhaseTime !== undefined) {
+    phase.value = (phase.value + (now - lastPhaseTime) / (1000 * phase.seconds)) % 1;
+    refresh(progress);
+    scene.requestRender();
+  }
+  lastPhaseTime = now;
+});
+
 const moon = pane.addFolder({ title: "月球外观", expanded: false });
 bind(moon, "textures", "月面贴图", {
   options: { "内置 NASA": "builtin", 无贴图: "none", 自定义: "custom" }
@@ -325,6 +411,7 @@ cache.addBinding(params, "temporal", { label: "时序累积（不支持）", dis
 
 function syncControls() {
   stars.disabled = !params.skyBox;
+  phaseFolder.disabled = !params.moon;
   moon.disabled = !params.moon;
   surface.hidden = displacement.hidden = params.textures !== "custom";
   relief.disabled = params.textures === "none";
@@ -336,6 +423,8 @@ function syncControls() {
 function resetScene() {
   Object.assign(params, defaults);
   Object.assign(time, initialTime);
+  Object.assign(phase, initialPhase);
+  syncPhase();
   clock.shouldAnimate = time.play;
   clock.multiplier = time.speed;
   setView();
@@ -349,6 +438,7 @@ window.addEventListener("pagehide", event => {
   if (event.persisted) return;
   disposed = true;
   stopTick();
+  stopPhase();
   releaseAtmosphere();
   pane.dispose();
   viewer.destroy();

@@ -166,6 +166,10 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
             u_drawMoon: lighting.moon,
             u_moonDirection: () => direction,
             u_moonFixedToECEFInv: () => inverse,
+            u_moonPhase: () => {
+              const phase = typeof options.phase === "function" ? options.phase() : options.phase;
+              return phase !== undefined && phase >= 0 && phase <= 1 ? phase : -1;
+            },
             u_moonRadius: radius,
             u_moonRadiance: radiance,
             u_moonTint: new Cartesian3(...(options.tint ?? [0.72, 1, 1.32])),
