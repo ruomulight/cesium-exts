@@ -1,0 +1,70 @@
+<style>
+  #controls {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: min(260px, calc(100% - 20px));
+    max-height: calc(100% - 50px);
+    overflow-y: auto;
+    z-index: 2;
+  }
+  #comparison {
+    position: absolute;
+    bottom: 36px;
+    left: 12px;
+    z-index: 3;
+    display: flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid #ffffff30;
+    border-radius: 8px;
+    background: rgba(21, 24, 32, 0.86);
+    box-shadow: 0 2px 8px #0003;
+  }
+  #comparison button {
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #eee;
+    padding: 0 12px;
+    font:
+      500 12px/30px system-ui,
+      sans-serif;
+    cursor: pointer;
+  }
+  #comparison button:hover {
+    background: #ffffff20;
+  }
+  #comparison button[aria-pressed="true"] {
+    background: #eaf2ff;
+    color: #172234;
+  }
+  #comparison button:focus-visible {
+    outline: 2px solid #78baff;
+  }
+  @media (max-width: 470px) {
+    #controls {
+      max-height: calc(100% - 94px);
+    }
+  }
+  #atmosphereStatus:not(:empty) {
+    position: absolute;
+    bottom: 82px;
+    left: 12px;
+    max-width: calc(100% - 48px);
+    padding: 7px 12px;
+    border-radius: 5px;
+    background: rgba(12, 16, 24, 0.8);
+    color: white;
+    font: 13px/1.5 sans-serif;
+    pointer-events: none;
+  }
+</style>
+<div id="cesiumContainer" class="fullSize"></div>
+<div id="controls"></div>
+<div id="comparison" role="group" aria-label="大气效果对比">
+  <button type="button" id="nativeMode" aria-pressed="true">Cesium 原生</button>
+  <button type="button" id="hillaireMode" aria-pressed="false">Hillaire</button>
+</div>
+<div id="atmosphereStatus" role="status"></div>
+<div id="loadingOverlay"><h1>Loading...</h1></div>

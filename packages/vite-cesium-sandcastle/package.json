@@ -7,6 +7,7 @@
   "module": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
+    "./imports": "./src/imports.ts",
     ".": {
       "import": "./src/index.ts",
       "types": "./src/index.ts"

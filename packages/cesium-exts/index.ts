@@ -1,3 +1,23 @@
+export {
+  AtmosphereSystem,
+  defineAtmospherePipeline,
+  hillaireModel,
+  hillairePostProcessRenderer
+} from "./src/atmosphere";
+export type {
+  AtmosphereOptions,
+  AtmosphereParameters,
+  HillaireMoonOptions,
+  AtmosphereModel,
+  AtmospherePipeline,
+  AtmosphereRenderer,
+  AtmosphereQuality,
+  AtmosphereResolution,
+  AtmosphereResources,
+  AtmosphereTarget,
+  HillaireResources
+} from "./src/atmosphere";
+
 export { RadarScanPrimitive } from "./src/effect/radar";
 export type { RadarPosition, RadarScanOptions } from "./src/effect/radar";
 

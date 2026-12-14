@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { normalizePath, type Plugin, type ResolvedConfig, type ViteDevServer } from "vite";
 
+import { rewriteCesiumImports } from "./imports.ts";
 import {
   CESIUM_EXTS_ENTRY_NAME,
   CESIUM_EXTS_HMR_EVENT,
@@ -11,7 +12,7 @@ import {
   toFsUrl
 } from "./shared.ts";
 
-export { CESIUM_EXTS_HMR_EVENT, CESIUM_EXTS_PLACEHOLDER };
+export { CESIUM_EXTS_HMR_EVENT, CESIUM_EXTS_PLACEHOLDER, rewriteCesiumImports };
 
 export interface CesiumExtsDevOptions {
   /**
@@ -186,48 +187,4 @@ function isCesiumExtsFile(file: string, pkgRoot: string): boolean {
 function watchCesiumExts(server: ViteDevServer, location: ExtsLocation): void {
   server.watcher.add(location.pkgRoot);
   server.watcher.add("**/Shaders/**/*.glsl");
-}
-
-/**
- * 把运行时 cesium 导入改成全局对象，保持行结构以便堆栈行号大致对齐。
- * `import type` 不会被匹配，交给 ES 编译器删除。
- */
-export function rewriteCesiumImports(code: string): string {
-  return code
-    .replace(
-      /^([ \t]*)import\s+\*\s+as\s+(\w+)\s+from\s+["']cesium["']\s*;?[ \t]*$/gm,
-      "$1const $2 = globalThis.Cesium;"
-    )
-    .replace(
-      /^([ \t]*)import\s+(\w+)\s+from\s+["']cesium["']\s*;?[ \t]*$/gm,
-      "$1const $2 = globalThis.Cesium;"
-    )
-    .replace(/^([ \t]*)import\s+\{([^}]+)\}\s+from\s+["']cesium["']\s*;?[ \t]*$/gm, (full, indent, spec) => {
-      const destructure = namedImportsToDestructure(String(spec));
-      return destructure ? `${indent}${destructure}` : full;
-    });
-}
-
-function namedImportsToDestructure(spec: string): string {
-  const bindings: string[] = [];
-
-  for (const raw of spec.split(",")) {
-    const part = raw.trim();
-    if (!part || part.startsWith("type ")) {
-      continue;
-    }
-    const renamed = /^(\w+)\s+as\s+(\w+)$/.exec(part);
-    if (renamed) {
-      bindings.push(`${renamed[1]}: ${renamed[2]}`);
-      continue;
-    }
-    if (/^\w+$/.test(part)) {
-      bindings.push(part);
-    }
-  }
-
-  if (bindings.length === 0) {
-    return "";
-  }
-  return `const { ${bindings.join(", ")} } = globalThis.Cesium;`;
 }

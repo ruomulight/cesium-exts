@@ -1,4 +1,4 @@
-import { cesiumExtsVersion, cesiumVersion } from "cesium-exts";
+import { cesiumExtsVersion, cesiumVersion } from "cesium-exts/version";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 

@@ -40,7 +40,10 @@ export default defineConfig({
   treeshake: true,
 
   // 跟随实际输出目录复制类型声明，避免修改 outDir 时遗漏文件
-  copy: options => [{ from: "types/cesium-extensions.d.ts", to: `${options.outDir}/types` }],
+  copy: options => [
+    { from: "src/atmosphere/assets/moon/*.webp", to: `${options.outDir}/assets/moon` },
+    { from: "types/cesium-extensions.d.ts", to: `${options.outDir}/types` }
+  ],
 
   // CLI 输出中显示的名称
   name: "cesium-exts"

@@ -10,6 +10,24 @@ import type { Geometry, Matrix4, Color, Cartesian3, Ray } from "cesium";
  */
 declare module "cesium" {
   /**
+   * Cesium 渲染上下文扩展能力标记。
+   */
+  export interface Context {
+    /** 当前上下文是否为 WebGL 2。 */
+    webgl2: boolean;
+    /** 是否支持深度纹理。 */
+    depthTexture: boolean;
+    /** 是否支持半浮点纹理。 */
+    halfFloatingPointTexture: boolean;
+    /** 颜色缓冲区是否支持半浮点格式。 */
+    colorBufferHalfFloat: boolean;
+    /** 颜色缓冲区是否支持全浮点格式。 */
+    colorBufferFloat: boolean;
+    /** 是否支持全浮点纹理。 */
+    floatingPointTexture: boolean;
+  }
+
+  /**
    * Cesium 版本号。UMD 构建挂在 `Cesium.VERSION` 上。
    */
   export const VERSION: string;
@@ -291,9 +309,27 @@ declare module "cesium" {
    * ```
    */
   export class Texture {
+    /**
+     * 判断纹理是否已销毁。
+     *
+     * @returns 已销毁时返回 `true`
+     */
+    isDestroyed(): boolean;
+    /**
+     * 从 Canvas 元素创建纹理。
+     *
+     * @param options 纹理配置
+     * @param options.context 渲染上下文
+     * @param options.source 源 Canvas 元素
+     * @param options.flipY 是否沿 Y 轴翻转纹理
+     * @param options.sampler 采样器配置
+     */
+    constructor(options: { context: Context; source: HTMLCanvasElement; flipY?: boolean; sampler?: Sampler });
     constructor(options: {
       /** 渲染上下文 */
       context: any;
+      /** 是否沿 Y 轴翻转纹理 */
+      flipY?: boolean;
       /** 纹理宽度（像素） */
       width: number;
       /** 纹理高度（像素） */
@@ -351,8 +387,10 @@ declare module "cesium" {
       context: any;
       /** 颜色附件纹理数组，最多支持多个渲染目标（MRT） */
       colorTextures: Texture[];
-      /** 深度附件纹理，存储深度信息 */
-      depthTexture: Texture;
+      /** 可选的深度附件纹理，存储深度信息 */
+      depthTexture?: Texture;
+      /** 销毁帧缓冲时是否同时销毁附件纹理，默认 `true` */
+      destroyAttachments?: boolean;
     });
 
     /**

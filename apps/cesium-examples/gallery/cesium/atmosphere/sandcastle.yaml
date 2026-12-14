@@ -1,0 +1,7 @@
+title: Hillaire Atmosphere
+description: 使用 AtmosphereSystem 模拟日出、日落、月升与轨道视角下的大气散射。对比 Cesium 原生大气，调节昼夜时间、地表光照、月面细节、色调映射和视域缓存。
+labels:
+  - Atmosphere
+  - Effects
+  - cesium-exts
+thumbnail: thumbnail.jpg
