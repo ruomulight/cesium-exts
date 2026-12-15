@@ -85,6 +85,22 @@ pnpm --filter cesium-exts build
 pnpm --filter vite-cesium-plugin lint
 ```
 
+## 构建并发布 cesium-exts
+
+执行 `pnpm --filter cesium-exts build` 后，`packages/cesium-exts/dist/` 可作为 npm 包根目录。
+
+```text
+packages/cesium-exts/dist/
+├── package.json
+├── README.md
+└── dist/
+    ├── index.mjs
+    ├── index.cjs
+    └── ...
+```
+
+在仓库根目录运行 `pnpm run pack:cesium-exts` 可生成 `build/cesium-exts-<版本>.tgz`。使用有权限的账号登录 npm 并提交发版修改后，运行 `pnpm run publish:cesium-exts` 即可构建并发布。
+
 ## 在自己的项目中集成
 
 ### 1. Vite 中接入 Cesium

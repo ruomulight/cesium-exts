@@ -1,7 +1,7 @@
 {
   "name": "cesium-exts",
-  "version": "1.0.0",
-  "description": "Cesium-exts 扩展引擎核心库,基于 cesium v1.140.1开发",
+  "version": "1.1.28",
+  "description": "基于 Cesium 的三维可视化扩展库，提供大气渲染、特效和地形工具",
   "type": "module",
   "main": "./index.ts",
   "module": "./index.ts",
@@ -15,15 +15,16 @@
     },
     "./package.json": "./package.json"
   },
-  "files": [
-    "dist",
-    "src",
-    "index.ts",
-    "types"
-  ],
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": false,
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "sideEffects": false,
   "scripts": {
-    "build": "tsdown",
+    "build": "tsdown && node scripts/write-package-manifest.mjs",
+    "prepack": "pnpm run check-types && pnpm run build",
     "check-types": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint ."
   },
@@ -34,6 +35,15 @@
   ],
   "author": "ruomulight",
   "license": "ISC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ruomulight/cesium-exts.git",
+    "directory": "packages/cesium-exts"
+  },
+  "homepage": "https://github.com/ruomulight/cesium-exts#readme",
+  "bugs": {
+    "url": "https://github.com/ruomulight/cesium-exts/issues"
+  },
   "peerDependencies": {
     "cesium": "catalog:cesium"
   },
