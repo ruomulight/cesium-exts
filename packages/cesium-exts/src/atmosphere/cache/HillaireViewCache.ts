@@ -77,7 +77,7 @@ export function createHillaireViewCache(
   /**
    * 创建一张 LUT 的目标纹理、FBO 与全屏烘焙 pass。
    *
-   * 体积（空气透视）LUT 把 32 个深度切片竖直拼接为图集，并为每个切片额外保留一列透射率。
+   * 空气透视 LUT 将 32 个深度切片竖直拼接为图集，末列保存按各方向有效光程归一化的透射损失。
    *
    * @param volume - 是否为空气透视体积 LUT
    * @param width - 平面逻辑宽度

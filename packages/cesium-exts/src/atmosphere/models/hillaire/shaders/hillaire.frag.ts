@@ -11,6 +11,11 @@ import {
 } from "../atmosphereMedium";
 import { moonGLSL } from "./moon";
 
+/** 空气透视体积 LUT 在竖直图集中打包的深度切片数量。 */
+export const AP_SLICES = 32;
+/** 空气透视 LUT 覆盖的最远距离（千米）。 */
+export const AP_RANGE_KM = 128;
+
 const scatteringGLSL = `
 uniform highp sampler2D u_transmittance;
 uniform highp sampler2D u_multipleScattering;
@@ -18,6 +23,8 @@ uniform bool u_useMultipleScattering;
 const float GROUND = ${GROUND_RADIUS}.0;
 const float TOP = ${TOP_RADIUS}.0;
 const float HORIZON = ${HORIZON_DISTANCE};
+const float AP_RANGE = ${AP_RANGE_KM}.0;
+const float AP_LAST = ${AP_SLICES - 1}.0;
 const float PI = 3.14159265359;
 const vec3 RAYLEIGH = vec3(${RAYLEIGH.join(", ")});
 const vec3 OZONE = vec3(${OZONE.join(", ")});
@@ -63,10 +70,12 @@ vec3 multipleScattering(float height, float sunCosine) {
   return encoded * encoded;
 }
 
-
-float horizonAngle(float radius) {
-  float rho = sqrt(max(0.0, (radius - GROUND) * (radius + GROUND)));
-  return acos(clamp(-rho / radius, -1.0, 1.0));
+// 天空表以地平线分界。空气透视表只把能在覆盖范围内到达地表的方向分给地表半区。
+float viewSplitAngle(float radius, bool aerial) {
+  float rho2 = max(0.0, (radius - GROUND) * (radius + GROUND));
+  float projection = sqrt(rho2);
+  if (aerial && projection > AP_RANGE) projection = 0.5 * (rho2 / AP_RANGE + AP_RANGE);
+  return acos(clamp(-projection / radius, -1.0, 1.0));
 }
 
 // Relative solar azimuth and a quadratic zenith mapping concentrate detail at the horizon.
@@ -114,12 +123,13 @@ vec3 integrate(vec3 origin, vec3 ray, vec3 sun, float start, float end, float ma
       float mie = ${MIE_SCATTERING} * mieDensity;
       vec3 extinction = rayleigh + ${MIE_EXTINCTION} * mieDensity +
         OZONE * max(0.0, 1.0 - abs(height - 25.0) / 15.0);
-      vec3 segment = exp(-extinction * (next - previous));
+      float stepLength = next - previous;
+      vec3 tau = extinction * stepLength;
+      vec3 segment = exp(-tau);
       vec3 source = sunTransmittance(radius, sunCosine) * (rayleigh * phaseR + mie * phaseM) +
         multipleScattering(height, sunCosine) * (rayleigh + mie);
-      vec3 tau = extinction * (next - previous);
       vec3 weight = mix((1.0 - segment) / max(extinction, vec3(1e-12)),
-        (next - previous) * (1.0 - 0.5 * tau), lessThan(tau, vec3(0.001)));
+        stepLength * (1.0 - 0.5 * tau), lessThan(tau, vec3(0.001)));
       radiance += transmittance * source * weight;
       transmittance *= segment;
       previous = next;
@@ -130,18 +140,11 @@ vec3 integrate(vec3 origin, vec3 ray, vec3 sun, float start, float end, float ma
 }
 `;
 
-// Pack depth planes in a vertical atlas. Each plane is filtered within its own texel centers.
-
-/** 空气透视体积 LUT 在竖直图集中打包的深度切片数量。 */
-export const AP_SLICES = 32;
-/** 空气透视 LUT 覆盖的最远距离（千米）。 */
-export const AP_RANGE_KM = 128;
-
 /**
  * 构建用于 GPU 烘焙视域 LUT 的片段着色器。
  *
- * 天空视域模式输出每个天顶/方位角方向的散射辐射；体积（空气透视）模式额外按深度切片积分，
- * 并在每个切片末尾追加一列与太阳方位无关的透射率。
+ * 天空视域模式输出每个方向的散射辐射。空气透视模式按各方向的有效光程分配切片，
+ * 将散射辐射和透射损失按光程归一化，后者与太阳方位无关，单独放在末列。
  *
  * @param volume - `true` 生成空气透视体积 LUT 着色器，`false` 生成天空视域 LUT 着色器
  * @returns 完整片段着色器源码
@@ -153,25 +156,40 @@ uniform float u_radius;
 uniform float u_solarCosine;
 uniform float u_maxSamples;
 void main() {
+  const bool aerial = ${volume};
   vec2 pixel = gl_FragCoord.xy - 0.5;
   float slice = floor(pixel.y / u_planeSize.y);
-  vec2 uv = vec2(min(pixel.x, u_planeSize.x - 1.0), mod(pixel.y, u_planeSize.y)) / (u_planeSize - 1.0);
-  float horizon = horizonAngle(u_radius);
+  float row = mod(pixel.y, u_planeSize.y);
+  vec2 uv = vec2(min(pixel.x, u_planeSize.x - 1.0), row) / (u_planeSize - 1.0);
+  float horizon = viewSplitAngle(u_radius, aerial);
+  float split = floor(0.5 * u_planeSize.y);
   float y = uv.y * 2.0 - 1.0;
+  // 分界两侧各留一个端点，低空时相邻两侧的有效光程可能相差上百千米。
+  if (aerial) y = row < split ? row / (split - 1.0) - 1.0 : (row - split) / (u_planeSize.y - split - 1.0);
   float zenith = horizon + y * abs(y) * (y > 0.0 ? PI - horizon : horizon);
   float cosAzimuth = 1.0 - 2.0 * uv.x * uv.x;
   vec3 ray = vec3(sin(zenith) * cosAzimuth, sin(zenith) * sqrt(max(0.0, 1.0 - cosAzimuth * cosAzimuth)), cos(zenith));
   vec3 sun = vec3(sqrt(max(0.0, 1.0 - u_solarCosine * u_solarCosine)), 0.0, u_solarCosine);
   vec3 origin = vec3(0.0, 0.0, u_radius);
   float end = sphereInterval(origin, ray, TOP).y;
-  vec2 ground = sphereInterval(origin, ray, GROUND);
-  if (ground.x >= 0.0 && ground.y >= ground.x) end = min(end, ground.x);
-  ${volume ? `end = min(end, ${AP_RANGE_KM}.0 * pow(slice / ${AP_SLICES - 1}.0, 2.0));` : ""}
+  float range = 1.0;
+  if (aerial) {
+    range = clamp(end, 0.001, AP_RANGE);
+    if (row >= split) {
+      // 地表半区已知射线相交，首行直接取分界距离，避免切线附近的判别式误差。
+      float rho2 = (u_radius - GROUND) * (u_radius + GROUND);
+      float b = -u_radius * ray.z;
+      range = row == split ? min(sqrt(rho2), AP_RANGE) : rho2 / (b + sqrt(max(0.0, b * b - rho2)));
+    }
+    end = range * pow(slice / AP_LAST, 2.0);
+  } else {
+    vec2 ground = sphereInterval(origin, ray, GROUND);
+    if (ground.x >= 0.0 && ground.y >= ground.x) end = min(end, ground.x);
+  }
   vec3 throughput;
   vec3 light = integrate(origin, ray, sun, 0.0, end, u_maxSamples, throughput);
-  // Extinction is independent of solar azimuth. One extra column per slice
-  // stores RGB transmittance for every zenith angle, including at sunset.
-  out_FragColor = vec4(${volume ? "pixel.x >= u_planeSize.x ? throughput : light" : "light"}, 1.0);
+  vec3 value = aerial && pixel.x >= u_planeSize.x ? 1.0 - throughput : light;
+  out_FragColor = vec4(value / range, 1.0);
 }`;
 }
 
@@ -196,13 +214,37 @@ uniform vec3 u_worldToAtmosphere;
 ${moonGLSL}
 in vec2 v_textureCoordinates;
 
-void aerialSlice(vec2 uv, float slice, out vec3 light, out vec3 throughput) {
-  vec2 size = vec2(textureSize(u_aerialView, 0));
-  float height = size.y / ${AP_SLICES}.0;
-  vec2 pixel = clamp(uv, 0.0, 1.0) * vec2(size.x - 2.0, height - 1.0) + 0.5;
-  pixel.y += slice * height;
+void aerialSlice(vec2 pixel, vec2 size, float slice, out vec3 light, out vec3 loss) {
+  pixel.y += slice * (size.y / ${AP_SLICES}.0);
   light = texture(u_aerialView, pixel / size).rgb;
-  throughput = texture(u_aerialView, vec2(size.x - 0.5, pixel.y) / size).rgb;
+  loss = texture(u_aerialView, vec2(size.x - 0.5, pixel.y) / size).rgb;
+}
+
+void sampleAerial(vec2 uv, bool groundSide, float range, float end, out vec3 light, out vec3 throughput) {
+  vec2 size = vec2(textureSize(u_aerialView, 0));
+  float rows = size.y / ${AP_SLICES}.0;
+  float split = floor(0.5 * rows);
+  float y = clamp(2.0 * uv.y - 1.0, -1.0, 1.0);
+  float row = groundSide ? split + max(y, 0.0) * (rows - split - 1.0) : (1.0 + min(y, 0.0)) * (split - 1.0);
+  vec2 pixel = vec2(uv.x * (size.x - 2.0), row) + 0.5;
+
+  vec3 loss;
+  if (end >= range) {
+    // 椭球表面的像素恰好落在最后一层。
+    aerialSlice(pixel, size, AP_LAST, light, loss);
+  } else {
+    // 更近的地形或模型按实际距离在两个平方分布的切片之间插值。
+    float slice = sqrt(end / range) * AP_LAST;
+    float lower = floor(slice);
+    float t = (slice - lower) * (slice + lower) / (2.0 * lower + 1.0);
+    vec3 light1, loss1;
+    aerialSlice(pixel, size, lower, light, loss);
+    aerialSlice(pixel, size, ceil(slice), light1, loss1);
+    light = mix(light, light1, t);
+    loss = mix(loss, loss1, t);
+  }
+  light *= range;
+  throughput = max(vec3(0.0), 1.0 - loss * range);
 }
 
 void main() {
@@ -245,10 +287,10 @@ void main() {
   vec3 radiance = vec3(0.0);
   bool skyPixel = !hitsGround && !hasGeometry;
   float weight = skyPixel ? u_skyWeight : u_aerialWeight;
-  if (!skyPixel && end > ${AP_RANGE_KM}.0) weight = 0.0;
+  if (!skyPixel && end > AP_RANGE) weight = 0.0;
   if (weight > 0.0) {
     vec3 up = normalize(origin);
-    vec2 uv = viewUv(up, ray, sun, horizonAngle(length(origin)));
+    vec2 uv = viewUv(up, ray, sun, viewSplitAngle(length(origin), !skyPixel));
     if (skyPixel) {
       // Avoid filtering across the geometric horizon, where ground occludes the sky.
       float rowCount = float(textureSize(u_skyView, 0).y);
@@ -256,14 +298,11 @@ void main() {
       radiance = texture(u_skyView, lutUv(u_skyView, uv)).rgb;
       transmittance = boundaryTransmittance(length(origin), dot(up, ray));
     } else {
-      float slice = sqrt(end / ${AP_RANGE_KM}.0) * ${AP_SLICES - 1}.0;
-      vec3 light0, light1, trans0, trans1;
-      aerialSlice(uv, floor(slice), light0, trans0);
-      aerialSlice(uv, ceil(slice), light1, trans1);
-      radiance = mix(light0, light1, fract(slice));
-      transmittance = mix(trans0, trans1, fract(slice));
-      // Match the direct path continuously across the last two depth planes.
-      weight *= 1.0 - smoothstep(${AP_SLICES - 3}.0, ${AP_SLICES - 1}.0, slice);
+      bool groundSide = hitsGround && surface.x <= AP_RANGE;
+      float range = groundSide ? surface.x : clamp(atmosphere.y, 0.001, AP_RANGE);
+      sampleAerial(uv, groundSide, range, end, radiance, transmittance);
+      // 仅在接近缓存的绝对距离上限时过渡到直接积分。
+      weight *= 1.0 - smoothstep(AP_LAST - 2.0, AP_LAST, sqrt(end / AP_RANGE) * AP_LAST);
     }
   }
   if (weight < 1.0) {
