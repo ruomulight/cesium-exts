@@ -1,0 +1,5 @@
+title: Measurement
+description: 在离线模拟山地上测量距离、高差、面积和角度，拾取坐标或绘制地形剖面。拖动节点调整结果，切换单位并导出 GeoJSON。
+labels:
+  - Analysis
+  - cesium-exts

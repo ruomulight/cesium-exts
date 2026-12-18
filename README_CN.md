@@ -7,7 +7,7 @@
 ## 项目定位
 
 - **目标用户**：需要把 CesiumJS 接入 Vite / 现代前端工具链的前端与 GIS 开发者。
-- **项目能力**：Vite 插件负责 Cesium 静态资源与 `CESIUM_BASE_URL` 的配置。扩展库提供雷达扫描、动态发光墙、相机工具和地形高度图。
+- **项目能力**：Vite 插件负责 Cesium 静态资源与 `CESIUM_BASE_URL` 的配置。扩展库提供交互测量、雷达扫描、动态发光墙、相机工具和地形高度图。
 
 ## 仓库结构
 
@@ -164,6 +164,52 @@ try {
 跨日期变更线的区域需要先拆分。查询单点高程时，可使用 `sampleTerrainMostDetailed`。
 
 `HeatLayer` 封装了实验性的 Canvas 热力图引擎。`WindLayer` 目前为占位实现。
+
+### 4. 交互测量
+
+运行 `pnpm --filter cesium-examples dev`，在开发地址后加 `?id=measurement` 即可打开[离线模拟山地示例](apps/cesium-examples/gallery/cesium/measurement)。在已有 Viewer 上创建一个工具实例，后续切换模式时复用它。
+
+```ts
+import { Color } from "cesium";
+import { MeasurementTool } from "cesium-exts";
+
+const tool = new MeasurementTool(viewer, {
+  sampleSpacing: 30,
+  maxSamples: 512,
+  style: { lineColor: Color.ORANGE, font: "14px sans-serif", showSegments: true }
+});
+const unsubscribe = tool.changed.addEventListener(({ type, result }) => {
+  if (result) console.log(type, result.text, result.profile);
+});
+tool.start("polyline", { clampToGround: true });
+
+async function exportMeasurements() {
+  await tool.whenIdle();
+  return JSON.stringify(tool.exportGeoJSON());
+}
+
+function dispose() {
+  unsubscribe();
+  tool.destroy();
+}
+```
+
+左键加点，移动鼠标预览。定点数模式自动完成，多点模式右键或 Enter 完成。Backspace 撤销上一点，Esc 取消绘制或拖动。空闲时可拖动已完成的节点。仅拖动期间暂停相机输入，结束时恢复原设置。请在销毁 Viewer 前调用 `dispose()`。
+
+| 模式                    | 节点数 | 结果                                                           |
+| ----------------------- | ------ | -------------------------------------------------------------- |
+| `coordinate`            | 1      | 经纬度、椭球高                                                 |
+| `distance` / `polyline` | 2 / ≥2 | 空间直线或折线总长、分段长度。贴地时沿采样点累计               |
+| `horizontal`            | 2      | 忽略高度的椭球测地距离                                         |
+| `height`                | 2      | 终点椭球高减去起点椭球高                                       |
+| `triangle`              | 2      | 空间直线、水平距离、高差、仰角                                 |
+| `angle`                 | 3      | 以第二点为顶点的空间夹角                                       |
+| `area`                  | ≥3     | 简单多边形的椭球投影面积近似值、测地周长。贴地时仍忽略地形起伏 |
+| `profile`               | ≥2     | 始终沿地形采样，返回总长及各点经纬度、累计水平距离和高程       |
+
+- `tool.add(mode, positions, options?)` 和 `tool.setPositions(id, positions)` 接受 `Cartesian3[]`。用 `tool.results` 读取已完成项，`tool.clear(id)` 删除单项，`tool.clear()` 清空本工具的数据。独立计算可直接调用 `calculateMeasurement(mode, positions)` 和 `formatMeasurement(mode, values, units)`。
+- `tool.setStyle({ pointSize: 12, showSegments: false })` 更新标注和图形。`tool.setUnits({ length: "km", area: "ha", angle: "rad", precision: 3 })` 只改变显示。原始数值始终采用米、平方米和度。GeoJSON 使用经纬高，属性包含测量值和剖面样本。
+- `changed` 事件包括 `start`、`preview`、`finish`、`edit`、`sample`、`update`、`cancel`、`clear`。提交和编辑后，贴地结果从 `pending` 转为 `sampled`，缺失高程时用已加载的地形或节点间插值，标为 `fallback`。切换地形源会重新采样。采样精度取决于地形数据、间距和采样上限。当服务没有可用层级信息时默认取第 12 级，可用 `terrainLevel` 调整。需要测地线的近对跖点之间应增加中间节点。
 
 ## 关键入口（便于定位问题）
 

@@ -1,0 +1,69 @@
+<style>
+  #measure-controls {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: min(268px, calc(100% - 20px));
+    max-height: calc(100% - 50px);
+    overflow-y: auto;
+    z-index: 2;
+    --tp-container-unit-size: 24px;
+    --tp-blade-value-width: min(160px, 54vw);
+  }
+  /* 测量模式固定三列，操作按钮按当前可用数量均分一行。 */
+  :where(#measure-controls) :has(> .measure-mode) {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  :where(#measure-controls) :has(> .measure-mode) > * {
+    box-sizing: border-box;
+    min-width: 0;
+    flex: 0 0 100%;
+  }
+  #measure-controls .measure-mode {
+    flex-basis: calc(100% / 3);
+  }
+  #measure-controls .measure-action {
+    flex: 1 0 30%;
+  }
+  #measure-controls button[aria-pressed="true"] {
+    background: #64e4c4;
+    color: #12332f;
+  }
+  #measure-readout {
+    padding: 6px 8px 2px;
+    color: #c6c8d2;
+    font:
+      12px/1.5 system-ui,
+      sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  #measure-reading:not(:empty) {
+    margin-top: 5px;
+    color: #79f3d4;
+    font-size: 14px;
+    white-space: pre-line;
+  }
+  #measure-profile svg {
+    display: block;
+    width: 100%;
+    margin-block: 4px;
+    cursor: crosshair;
+    background: repeating-linear-gradient(#ffffff1a 0 1px, transparent 1px 18px);
+  }
+</style>
+<div id="cesiumContainer" class="fullSize"></div>
+<div id="loadingOverlay"><h1>Loading...</h1></div>
+<div id="measure-controls"></div>
+<div id="measure-readout" hidden>
+  <div id="measure-hint"></div>
+  <div id="measure-reading" role="status"></div>
+  <div id="measure-profile" hidden>
+    <svg viewBox="0 0 230 72" role="img" aria-label="沿水平距离变化的地形高度">
+      <path id="measure-fill" fill="#64e4c42b"></path>
+      <path id="measure-line" fill="none" stroke="#64e4c4" stroke-width="2"></path>
+      <path id="measure-guide" stroke="#ffffff" stroke-dasharray="3 2"></path>
+    </svg>
+    <div id="measure-range"></div>
+  </div>
+</div>

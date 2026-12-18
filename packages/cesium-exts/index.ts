@@ -24,6 +24,21 @@ export type { RadarPosition, RadarScanOptions } from "./src/effect/radar";
 export { GlowWallPrimitive } from "./src/effect/wall";
 export type { GlowWallFlowAxis, GlowWallImageRepeat, GlowWallOptions, GlowWallPosition } from "./src/effect/wall";
 
+export { calculateMeasurement, formatMeasurement, MeasurementTool } from "./src/measure";
+export type {
+  MeasurementCalculationOptions,
+  MeasurementCoordinate,
+  MeasurementEvent,
+  MeasurementMode,
+  MeasurementOptions,
+  MeasurementResult,
+  MeasurementStyle,
+  MeasurementToolOptions,
+  MeasurementUnits,
+  MeasurementValues,
+  ProfileSample
+} from "./src/measure";
+
 export {
   camera,
   cesiumExtsVersion,

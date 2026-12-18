@@ -7,7 +7,7 @@ Based on **pnpm workspace + Turborepo + TypeScript**, this is a Cesium extension
 ## Project Positioning
 
 - **Target Users**: Frontend and GIS developers who need to integrate CesiumJS into Vite / modern frontend toolchains.
-- **Project scope**: The Vite plugin configures Cesium static assets and `CESIUM_BASE_URL`. The extension library provides radar scans, animated glow walls, camera helpers, and terrain height maps.
+- **Project scope**: The Vite plugin configures Cesium static assets and `CESIUM_BASE_URL`. The extension library provides interactive measurements, radar scans, animated glow walls, camera helpers, and terrain height maps.
 
 ## Repository Structure
 
@@ -164,6 +164,36 @@ try {
 Split regions that cross the antimeridian before generating height maps. Use `sampleTerrainMostDetailed` for individual elevation queries.
 
 `HeatLayer` wraps an experimental canvas heatmap engine. `WindLayer` is a placeholder.
+
+### 4. Interactive measurements
+
+Run `pnpm --filter cesium-examples dev` and append `?id=measurement` to the development URL to open the [offline terrain demo](apps/cesium-examples/gallery/cesium/measurement). Reuse one tool per Viewer.
+
+```ts
+import { MeasurementTool } from "cesium-exts";
+
+const tool = new MeasurementTool(viewer, { sampleSpacing: 30, maxSamples: 512 });
+const unsubscribe = tool.changed.addEventListener(({ type, result }) => {
+  if (result) console.log(type, result.text, result.profile);
+});
+tool.start("profile");
+
+async function exportMeasurements() {
+  await tool.whenIdle();
+  return JSON.stringify(tool.exportGeoJSON());
+}
+
+function dispose() {
+  unsubscribe();
+  tool.destroy();
+}
+```
+
+Click to add points. Fixed counts finish automatically for `coordinate` (one), `distance`, `horizontal`, `height`, `triangle` (two) and `angle` (three). Right-click or press Enter to finish a `polyline`, `area` or `profile`. Backspace removes the last point and Escape cancels drawing or dragging. Drag completed nodes to edit them. Call `dispose()` before destroying the Viewer.
+
+- Use `tool.add(mode, positions)` or `tool.setPositions(id, positions)` with Cartesian coordinates. Access `tool.results` and remove individual results with `tool.clear(id)` or all results with `tool.clear()`. Standalone calculations use `calculateMeasurement(mode, positions)` and `formatMeasurement(mode, values, units)`.
+- `tool.setUnits({ length: "km", area: "ha", angle: "rad" })` and `tool.setStyle({ pointSize: 12, showSegments: false })` update the display. Raw measurements use meters, square meters and degrees. Heights are ellipsoidal. Area approximates the ellipsoidal footprint of a simple polygon and ignores relief.
+- Pass `{ clampToGround: true }` to `start` or `add` for terrain sampling. Profiles always use terrain. The `sample` event reports the refined result after `finish` or `edit`. A `fallback` terrain status indicates loaded or interpolated elevations. Providers without availability data use `terrainLevel` (default 12). Add intermediate nodes for nearly antipodal geodesic segments.
 
 ## Key Entry Points (for Issue Location)
 
