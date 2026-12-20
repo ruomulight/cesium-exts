@@ -1,10 +1,11 @@
-import { Cartesian3, type Cartographic, Math as CesiumMath, Ellipsoid, EllipsoidGeodesic } from "cesium";
+import { Cartesian3, Cartographic, Math as CesiumMath, Ellipsoid, EllipsoidGeodesic } from "cesium";
 
 import type {
   MeasurementCalculationOptions,
   MeasurementCoordinate,
   MeasurementMode,
-  MeasurementValues
+  MeasurementValues,
+  ProfileSample
 } from "../types";
 
 import { measurementModes } from "../modes";
@@ -172,6 +173,33 @@ function measureArea(nodes: Cartographic[], ellipsoid: Ellipsoid) {
 function sameLocation(a: Cartographic, b: Cartographic): boolean {
   return (
     Math.abs(a.latitude - b.latitude) < 1e-10 && Math.abs(CesiumMath.negativePiToPi(a.longitude - b.longitude)) < 1e-10
+  );
+}
+
+/**
+ * 根据剖面累计距离找到最近采样点，并转换为指定椭球上的世界坐标。
+ *
+ * 该方法只负责测量数据与世界坐标之间的转换，图表和高亮实体由调用方决定如何展示。
+ *
+ * @param profile - 剖面采样结果
+ * @param distance - 剖面图中的累计水平距离（米）
+ * @param ellipsoid - 目标椭球
+ * @returns 最近采样点的世界坐标；输入无效时返回 `undefined`
+ */
+export function profilePosition(
+  profile: readonly ProfileSample[] | undefined,
+  distance: number,
+  ellipsoid: Ellipsoid = Ellipsoid.default
+): Cartesian3 | undefined {
+  if (!profile?.length || !Number.isFinite(distance)) return;
+  // 剖面采样通常只有数百个点，线性比较最近距离即可，无需额外索引。
+  let closest = profile[0]!;
+  for (let i = 1; i < profile.length; i++) {
+    const sample = profile[i]!;
+    if (Math.abs(sample.distance - distance) < Math.abs(closest.distance - distance)) closest = sample;
+  }
+  return ellipsoid.cartographicToCartesian(
+    Cartographic.fromDegrees(closest.longitude, closest.latitude, closest.height)
   );
 }
 

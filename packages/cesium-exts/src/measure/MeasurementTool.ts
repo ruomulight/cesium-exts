@@ -1,4 +1,4 @@
-import { type Cartesian2, Cartesian3, createGuid, CustomDataSource, Event, type Viewer } from "cesium";
+import { Cartesian2, Cartesian3, createGuid, CustomDataSource, Event, type Viewer } from "cesium";
 
 import type {
   MeasurementEvent,
@@ -20,6 +20,9 @@ import { previewGround, sampleMeasurement, samplingOptions } from "./terrain";
 
 /** 绘制中或已完成测量共享的最小路径数据结构。 */
 type Path = Pick<MeasurementResult, "id" | "mode" | "positions" | "clampToGround">;
+
+/** 填充默认值后的地形采样参数，可在运行时整体更新。 */
+type SamplingOptions = Required<Pick<MeasurementToolOptions, "sampleSpacing" | "maxSamples" | "terrainLevel">>;
 
 /**
  * 深拷贝节点坐标，并规范化已闭合的区域环。
@@ -64,13 +67,13 @@ export class MeasurementTool {
   /** 等待所有挂起采样完成时唤醒的回调集合。 */
   private readonly waiters = new Set<() => void>();
   /** 校验后的地形采样配置。 */
-  private readonly sampling;
+  private sampling: SamplingOptions;
   /** 监听地形源切换并在需要时重新采样。 */
   private readonly removeTerrainListener;
   /** 是否允许拖动已完成节点。 */
-  private readonly editable: boolean;
+  private editable: boolean;
   /** 默认是否启用贴地拾取与采样。 */
-  private readonly clamp: boolean;
+  private clamp: boolean;
   /** 当前显示样式。 */
   private style: MeasurementStyle;
   /** 当前显示单位与精度。 */
@@ -83,6 +86,12 @@ export class MeasurementTool {
   private preview: MeasurementResult | undefined;
   /** 是否已销毁。 */
   private destroyed = false;
+  /** 待处理的鼠标移动位置。高频移动事件合并到下一帧处理。 */
+  private pendingMove: Cartesian2 | undefined;
+  /** 当前待执行的移动帧请求。 */
+  private moveFrame: number | undefined;
+  /** 承载画布的动画帧宿主窗口；无默认视图时退化为同步处理移动事件。 */
+  private readonly frameWindow: Window | undefined;
 
   /**
    * 创建测量工具并挂载数据源与输入监听。
@@ -103,10 +112,15 @@ export class MeasurementTool {
     this.editable = options.editable ?? true;
     this.clamp = options.clampToGround ?? false;
     const { scene, dataSources } = viewer;
+    this.frameWindow = viewer.canvas?.ownerDocument?.defaultView ?? undefined;
     this.renderer = new MeasurementRenderer(this.source.entities, scene.ellipsoid);
     this.input = new MeasurementInput(viewer, {
-      click: position => this.onPointer(position, true),
-      move: position => this.onPointer(position, false),
+      click: position => {
+        // 先应用排队的移动，再处理点击，保证预览与落点顺序一致。
+        this.flushScheduledMove();
+        this.onPointer(position, true);
+      },
+      move: position => this.scheduleMove(position),
       down: position => this.beginDrag(position),
       up: () => this.endDrag(),
       finish: () => this.finish(),
@@ -114,9 +128,7 @@ export class MeasurementTool {
       undo: () => this.undo()
     });
     this.removeTerrainListener = scene.terrainProviderChanged?.addEventListener(() => {
-      for (const result of this.records.values()) {
-        if (result.clampToGround) this.sample(result);
-      }
+      this.resampleGround();
       this.notify({ type: "update" });
     });
     // DataSourceCollection.add 总是异步完成，即使传入的是已有对象。
@@ -260,7 +272,71 @@ export class MeasurementTool {
   setStyle(style: Partial<MeasurementStyle>): void {
     this.ensureAlive();
     this.style = resolveStyle({ ...this.style, ...style });
+    this.renderer.refreshProfileCursor(this.style);
     this.refresh();
+  }
+
+  /**
+   * 更新地形采样参数，并重新采样已有的贴地测量。
+   *
+   * 配置未变化时不执行任何操作；贴地测量重新采样期间会触发 `update` 事件，
+   * 采样完成后通过 `sample` 事件同步结果。
+   *
+   * @param options - 需要覆盖的采样间距、采样上限或地形层级
+   * @throws Error 工具或 Viewer 已销毁时抛出
+   * @throws RangeError 采样配置非法时抛出
+   */
+  setSampling(options: Partial<SamplingOptions>): void {
+    this.ensureAlive();
+    const sampling = samplingOptions({ ...this.sampling, ...options });
+    if (
+      sampling.sampleSpacing === this.sampling.sampleSpacing &&
+      sampling.maxSamples === this.sampling.maxSamples &&
+      sampling.terrainLevel === this.sampling.terrainLevel
+    ) {
+      return;
+    }
+    this.sampling = sampling;
+    this.resampleGround();
+    this.notify({ type: "update" });
+  }
+
+  /**
+   * 更新是否允许拖动已完成测量的节点。
+   *
+   * 关闭编辑时若正在拖动节点会立即取消拖动并恢复原图形。
+   *
+   * @param editable - 是否允许拖动编辑
+   * @throws Error 工具或 Viewer 已销毁时抛出
+   */
+  setEditable(editable: boolean): void {
+    this.ensureAlive();
+    this.editable = editable;
+    if (!editable && this.dragging) this.cancel();
+  }
+
+  /**
+   * 更新后续新测量默认是否贴地，已完成的测量不受影响。
+   *
+   * @param clampToGround - 新测量是否默认贴地
+   * @throws Error 工具或 Viewer 已销毁时抛出
+   */
+  setDefaultClampToGround(clampToGround: boolean): void {
+    this.ensureAlive();
+    this.clamp = clampToGround;
+  }
+
+  /**
+   * 将剖面图当前累计距离对应的采样点显示在地图测量线上。
+   *
+   * @param result - 当前剖面测量结果；传入 `undefined` 隐藏高亮点
+   * @param distance - 剖面累计距离（米）
+   * @throws Error 工具或 Viewer 已销毁时抛出
+   */
+  setProfileCursor(result: MeasurementResult | undefined, distance?: number): void {
+    this.ensureAlive();
+    this.renderer.setProfileCursor(result, distance, this.style);
+    this.viewer.scene.requestRender();
   }
 
   /**
@@ -302,6 +378,7 @@ export class MeasurementTool {
     if (this.destroyed) return;
     this.destroyed = true;
     this.input.destroy();
+    this.cancelScheduledMove();
     this.removeTerrainListener?.();
     this.drawing = this.dragging = this.preview = undefined;
     this.settle();
@@ -395,6 +472,17 @@ export class MeasurementTool {
   }
 
   /**
+   * 重新采样全部贴地测量。
+   *
+   * 用于地形源切换或采样配置更新后刷新已有结果。
+   */
+  private resampleGround() {
+    for (const result of this.records.values()) {
+      if (result.clampToGround) this.sample(result);
+    }
+  }
+
+  /**
    * 异步采样地形并回写结果，使用令牌防止过期请求覆盖新数据。
    *
    * @param result - 需要重新采样地形的测量结果（原地更新）
@@ -464,7 +552,55 @@ export class MeasurementTool {
    */
   private release() {
     this.drawing = this.dragging = this.preview = undefined;
+    this.cancelScheduledMove();
     this.input.release();
+  }
+
+  /**
+   * 合并同一帧内的多个鼠标移动事件，避免拖动时重复进行拾取和几何计算。
+   *
+   * Cesium 的事件坐标对象可能在后续事件中被复用，因此需要复制一份再延迟处理。
+   *
+   * @param position - 最新的鼠标屏幕坐标
+   */
+  private scheduleMove(position: Cartesian2) {
+    if (this.destroyed || (!this.drawing && !this.dragging)) return;
+    this.pendingMove = Cartesian2.clone(position, this.pendingMove ?? new Cartesian2());
+    if (this.moveFrame !== undefined) return;
+    const frameWindow = this.frameWindow;
+    if (!frameWindow || typeof frameWindow.requestAnimationFrame !== "function") {
+      this.flushScheduledMove();
+      return;
+    }
+    this.moveFrame = frameWindow.requestAnimationFrame(() => {
+      this.moveFrame = undefined;
+      this.flushScheduledMove();
+    });
+  }
+
+  /**
+   * 立即处理待处理的鼠标移动。
+   *
+   * 若已有排队的动画帧会先取消，确保移动事件按顺序应用且不会重复执行。
+   */
+  private flushScheduledMove() {
+    this.cancelMoveFrame();
+    const position = this.pendingMove;
+    this.pendingMove = undefined;
+    if (position) this.onPointer(position, false);
+  }
+
+  /** 取消尚未处理的移动事件与动画帧。 */
+  private cancelScheduledMove() {
+    this.cancelMoveFrame();
+    this.pendingMove = undefined;
+  }
+
+  /** 取消已排队但尚未执行的移动动画帧。 */
+  private cancelMoveFrame() {
+    if (this.moveFrame === undefined) return;
+    this.frameWindow?.cancelAnimationFrame(this.moveFrame);
+    this.moveFrame = undefined;
   }
 
   /**
@@ -487,6 +623,8 @@ export class MeasurementTool {
    */
   private endDrag() {
     if (!this.dragging) return;
+    // LEFT_UP 可能紧跟在最后一个 MOUSE_MOVE 后面，先应用该位置再提交。
+    this.flushScheduledMove();
     if (!this.preview) return this.cancel();
     const result = this.preview;
     this.release();

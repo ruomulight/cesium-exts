@@ -3,6 +3,7 @@ import {
   CallbackProperty,
   Cartesian2,
   Cartesian3,
+  Cartographic,
   ClassificationType,
   type Color,
   ConstantPositionProperty,
@@ -23,6 +24,7 @@ import {
 import type { MeasurementResult, MeasurementStyle, MeasurementUnits } from "../types";
 
 import { formatLength } from "../core/format";
+import { profilePosition } from "../core/geometry";
 
 /** 单项测量中可复用的实体部件。 */
 interface Part {
@@ -30,6 +32,41 @@ interface Part {
   entity: Entity;
   /** 动态预览时由 `CallbackProperty` 读取的最新几何数据。 */
   geometry?: Cartesian3[] | PolygonHierarchy;
+  /** 几何属性是否为可复用的 `CallbackProperty`（包括动态提交后保留的回调）。 */
+  dynamicGeometry?: boolean;
+}
+
+/** 剖面图悬停高亮点的实体与最近一次绘制参数。 */
+interface ProfileCursor {
+  /** 地图上的高亮实体。 */
+  entity: Entity;
+  /** 高亮点所属的剖面测量结果。 */
+  result: MeasurementResult;
+  /** 高亮点对应的剖面累计距离（米）。 */
+  distance: number;
+  /** 上次绘制使用的样式引用，样式变化时需要重建 `PointGraphics`。 */
+  style: MeasurementStyle;
+  /** 上次绘制是否贴地。 */
+  ground: boolean;
+}
+
+/** 局部切平面上的顶点：平面坐标加椭球高。 */
+interface PlanePoint {
+  x: number;
+  y: number;
+  height: number;
+}
+
+/** 多边形在首点局部切平面上的投影结果。 */
+interface TangentProjection {
+  /** 投影原点（多边形首点）的制图坐标。 */
+  origin: Cartographic;
+  /** 参考椭球最大半径（米）。 */
+  radius: number;
+  /** 投影原点纬度的余弦值，已做下限保护避免除零。 */
+  cosLatitude: number;
+  /** 投影后的平面顶点。 */
+  points: PlanePoint[];
 }
 
 /** 同一个测量结果下的全部实体分组及上次渲染状态。 */
@@ -86,6 +123,127 @@ function angleArc(a: Cartesian3, vertex: Cartesian3, b: Cartesian3): Cartesian3[
 }
 
 /**
+ * 将多边形顶点投影到首点处的局部切平面。
+ *
+ * 经度差通过 atan2 归一化到 `[-π, π]`，避免跨越 ±180° 经线时坐标跳变。
+ *
+ * @param positions - 多边形顶点世界坐标
+ * @param ellipsoid - 参考椭球
+ * @returns 投影结果；首点或任一顶点无法转换为制图坐标时返回 `undefined`
+ */
+function projectToTangentPlane(positions: readonly Cartesian3[], ellipsoid: Ellipsoid): TangentProjection | undefined {
+  const origin = ellipsoid.cartesianToCartographic(positions[0]!);
+  if (!origin) return;
+  const radius = ellipsoid.maximumRadius;
+  const cosLatitude = Math.max(1e-6, Math.cos(origin.latitude));
+  const points: PlanePoint[] = [];
+  for (const position of positions) {
+    const coordinate = ellipsoid.cartesianToCartographic(position);
+    if (!coordinate) return;
+    const deltaLongitude = Math.atan2(
+      Math.sin(coordinate.longitude - origin.longitude),
+      Math.cos(coordinate.longitude - origin.longitude)
+    );
+    points.push({
+      x: deltaLongitude * radius * cosLatitude,
+      y: (coordinate.latitude - origin.latitude) * radius,
+      height: coordinate.height
+    });
+  }
+  return { origin, radius, cosLatitude, points };
+}
+
+/**
+ * 计算平面点集的平均坐标。
+ *
+ * @param points - 平面点集
+ * @returns 平均 `x`、`y` 坐标
+ */
+function averagePoint(points: readonly PlanePoint[]): { x: number; y: number } {
+  let x = 0;
+  let y = 0;
+  for (const point of points) x += point.x;
+  for (const point of points) y += point.y;
+  return { x: x / points.length, y: y / points.length };
+}
+
+/**
+ * 计算简单多边形在平面上的面积质心；面积退化时退回顶点平均值。
+ *
+ * @param points - 多边形顶点（按顺序闭合）
+ * @returns 质心平面坐标
+ */
+function polygonCentroid(points: readonly PlanePoint[]): { x: number; y: number } {
+  let twiceArea = 0;
+  let weightedX = 0;
+  let weightedY = 0;
+  for (let i = 0; i < points.length; i++) {
+    const current = points[i]!;
+    const next = points[(i + 1) % points.length]!;
+    const cross = current.x * next.y - next.x * current.y;
+    twiceArea += cross;
+    weightedX += (current.x + next.x) * cross;
+    weightedY += (current.y + next.y) * cross;
+  }
+  if (Math.abs(twiceArea) <= 1e-6) return averagePoint(points);
+  return { x: weightedX / (3 * twiceArea), y: weightedY / (3 * twiceArea) };
+}
+
+/**
+ * 使用射线法判断平面点是否位于多边形内部。
+ *
+ * @param points - 多边形顶点（按顺序闭合）
+ * @param point - 待判断的平面坐标
+ * @returns 位于多边形内部时返回 `true`
+ */
+function containsPoint(points: readonly PlanePoint[], point: { x: number; y: number }): boolean {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i]!;
+    const b = points[j]!;
+    if (a.y > point.y !== b.y > point.y && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * 计算面积标注的面内代表点。
+ *
+ * 先在首点附近的局部切平面计算多边形质心。凹多边形的质心可能落在面外，
+ * 此时从三角剖分的三角形重心候选中选择一个仍位于多边形内部的点，
+ * 所有候选均无效时退回顶点平均值。
+ *
+ * @param positions - 多边形顶点世界坐标
+ * @param ellipsoid - 参考椭球
+ * @returns 位于或尽量接近多边形内部的标注世界坐标
+ */
+function areaLabelAnchor(positions: readonly Cartesian3[], ellipsoid: Ellipsoid): Cartesian3 | undefined {
+  const last = positions.at(-1);
+  if (!last) return;
+  if (positions.length < 3) return last;
+
+  const projection = projectToTangentPlane(positions, ellipsoid);
+  if (!projection) return last;
+  const { origin, radius, cosLatitude, points } = projection;
+
+  // 质心优先；对凹多边形，三角扇的三角形重心是简单且稳定的面内候选点。
+  const candidates = [polygonCentroid(points)];
+  for (let i = 1; i < points.length - 1; i++) {
+    const a = points[0]!;
+    const b = points[i]!;
+    const c = points[i + 1]!;
+    candidates.push({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 });
+  }
+  const anchor = candidates.find(candidate => containsPoint(points, candidate)) ?? averagePoint(points);
+  const height = points.reduce((sum, point) => sum + point.height, 0) / points.length;
+  return ellipsoid.cartographicToCartesian(
+    new Cartographic(origin.longitude + anchor.x / (radius * cosLatitude), origin.latitude + anchor.y / radius, height)
+  );
+}
+
+/**
  * 测量结果渲染器。
  *
  * 复用节点、线段和标注实体：绘制或拖动时只更新回调引用的数据（动态预览），
@@ -98,6 +256,8 @@ export class MeasurementRenderer {
   private readonly nodes = new WeakMap<Entity, { id: string; index: number }>();
   /** 标记当前处于动态预览状态的实体。 */
   private readonly previews = new WeakSet<Entity>();
+  /** 剖面图悬停位置对应的地图高亮状态。 */
+  private profileCursor: ProfileCursor | undefined;
 
   /**
    * @param entities - 承载测量图形的实体集合
@@ -129,6 +289,57 @@ export class MeasurementRenderer {
   }
 
   /**
+   * 更新剖面图当前采样点在地图上的高亮位置。
+   *
+   * 复用同一个点实体，仅在样式或贴地状态变化时重建 `PointGraphics`。
+   *
+   * @param result - 包含剖面采样结果的测量
+   * @param distance - 剖面累计距离（米）；省略时隐藏高亮点
+   * @param style - 当前测量样式
+   */
+  setProfileCursor(result: MeasurementResult | undefined, distance: number | undefined, style: MeasurementStyle): void {
+    if (!result || distance === undefined || !result.profile) {
+      this.clearProfileCursor();
+      return;
+    }
+    const position = profilePosition(result.profile, distance, this.ellipsoid);
+    if (!position) {
+      this.clearProfileCursor();
+      return;
+    }
+    const current = this.profileCursor;
+    const entity = current?.entity ?? this.entities.add(new Entity());
+    if (entity.position instanceof ConstantPositionProperty) entity.position.setValue(position);
+    else entity.position = new ConstantPositionProperty(position);
+
+    const ground = result.clampToGround;
+    if (!current || current.style !== style || current.ground !== ground || !entity.point) {
+      entity.point = new PointGraphics({
+        color: style.lineColor,
+        pixelSize: Math.max(style.pointSize + 4, 14),
+        outlineColor: style.labelColor,
+        outlineWidth: 2,
+        heightReference: ground ? HeightReference.CLAMP_TO_TERRAIN : HeightReference.NONE,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY
+      });
+    }
+    this.profileCursor = { entity, result, distance, style, ground };
+  }
+
+  /** 隐藏剖面图对应的地图高亮点并释放实体。 */
+  clearProfileCursor(): void {
+    if (!this.profileCursor) return;
+    this.entities.remove(this.profileCursor.entity);
+    this.profileCursor = undefined;
+  }
+
+  /** 更新剖面高亮点的样式与位置，复用已有实体。 */
+  refreshProfileCursor(style: MeasurementStyle): void {
+    const cursor = this.profileCursor;
+    if (cursor) this.setProfileCursor(cursor.result, cursor.distance, style);
+  }
+
+  /**
    * 获取可拖动节点对应的测量 id 与节点索引。
    *
    * @param entity - 拾取到的节点实体
@@ -154,7 +365,10 @@ export class MeasurementRenderer {
     const ground = result.clampToGround || mode === "profile";
     const heightReference = ground ? HeightReference.CLAMP_TO_TERRAIN : HeightReference.NONE;
     const previous = this.groups.get(id);
-    const restyle = previous?.style !== style || previous.ground !== ground || previous.dynamic !== dynamic;
+    // 动态预览与静态结果之间只切换数据状态，避免替换整套 Graphics 导致结束时出现空帧。
+    // 动态实体使用的 CallbackProperty 可以继续承载最终几何，下一次编辑或样式变化时再重建。
+    const enteringDynamic = dynamic && !previous?.dynamic;
+    const restyle = previous?.style !== style || previous.ground !== ground || enteringDynamic;
     const parts = new Map<string, Part>();
     // 预览节点和标注进入透明渲染阶段，避免覆盖 pickPosition 依赖的模型深度。
     const color = (value: Color) => (dynamic && value.alpha > 0.99 ? value.withAlpha(0.99) : value);
@@ -211,18 +425,24 @@ export class MeasurementRenderer {
     };
 
     /**
-     * 为几何部件选择或创建属性包装：动态预览用回调，静态结果用常量。
+     * 为几何部件选择或创建属性包装。
+     *
+     * 动态预览使用 `CallbackProperty`；从动态预览提交为静态结果时保留已有回调，
+     * 避免替换图形属性造成闪烁。静态结果进入动态编辑或样式变化时再重建属性。
      *
      * @param key - 几何部件键
      * @param value - 最新几何数据
-     * @returns 实体及待赋给 graphics 的属性；复用已有动态回调时返回 `undefined`
+     * @returns 需要更新 graphics 时的实体与属性；复用已有属性时返回 `undefined`
      */
     const geometry = (key: string, value: Cartesian3[] | PolygonHierarchy) => {
       const part = use(key);
-      const reuse = dynamic && !restyle && part.geometry;
+      // 从动态预览提交为静态结果时保留 CallbackProperty，避免 Cesium 在替换属性的帧中闪烁。
+      // 静态结果进入动态编辑时仍需新建 CallbackProperty，不能复用 ConstantProperty。
+      const reuse = !restyle && part.geometry && (dynamic || part.dynamicGeometry);
       part.geometry = value;
       if (reuse) return;
       const property = dynamic ? new CallbackProperty(() => part.geometry, false) : new ConstantProperty(value);
+      part.dynamicGeometry = dynamic;
       return { entity: part.entity, property };
     };
 
@@ -301,7 +521,12 @@ export class MeasurementRenderer {
         }
       }
 
-      const anchor = mode === "angle" ? b : positions[positions.length - 1];
+      const anchor =
+        mode === "angle"
+          ? b
+          : mode === "area"
+            ? areaLabelAnchor(positions, this.ellipsoid)
+            : positions[positions.length - 1];
       if (anchor && text) label("total", anchor, text);
       if (style.showSegments && segments && segments.length > 1) {
         segments.forEach((length, i) => {
@@ -316,14 +541,21 @@ export class MeasurementRenderer {
     } finally {
       this.entities.resumeEvents();
     }
+    // 编辑或地形采样更新后，同步当前已显示的剖面高亮点位置。
+    if (this.profileCursor?.result.id === id) {
+      this.setProfileCursor(result, this.profileCursor.distance, style);
+    }
   }
 
   /**
    * 移除指定测量的全部实体与分组记录。
    *
+   * 若被移除的测量正在显示剖面高亮点，会一并清除该高亮点。
+   *
    * @param id - 测量结果 id
    */
   remove(id: string): void {
+    if (this.profileCursor?.result.id === id) this.clearProfileCursor();
     this.groups.get(id)?.parts.forEach(({ entity }) => this.entities.remove(entity));
     this.groups.delete(id);
   }
@@ -332,6 +564,7 @@ export class MeasurementRenderer {
    * 清空本渲染器创建的全部实体与分组记录。
    */
   clear(): void {
+    this.clearProfileCursor();
     this.groups.clear();
     this.entities.removeAll();
   }

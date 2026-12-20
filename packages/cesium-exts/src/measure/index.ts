@@ -5,7 +5,7 @@
  * @module measure
  */
 export { formatMeasurement } from "./core/format";
-export { calculateMeasurement } from "./core/geometry";
+export { calculateMeasurement, profilePosition } from "./core/geometry";
 export { MeasurementTool } from "./MeasurementTool";
 export type {
   MeasurementCalculationOptions,

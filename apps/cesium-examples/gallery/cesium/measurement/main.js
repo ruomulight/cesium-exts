@@ -28,23 +28,99 @@ viewer.camera.lookAt(
 viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
 
 const get = id => document.getElementById("measure-" + id);
-const params = { surface: "mountain", clamp: true, color: "#ffbe55", units: "m", count: 0 };
-const tool = new MeasurementTool(viewer, { style: getStyle(), sampleSpacing: 30, terrainLevel: 13 });
+const params = {
+  surface: "mountain",
+  clamp: true,
+  editable: true,
+  color: "#ffbe55",
+  fillColor: "#ffbe5540",
+  pointColor: "#ffffff",
+  pointSize: 10,
+  lineWidth: 3,
+  labelColor: "#ffffff",
+  labelBackground: "#08111ddd",
+  font: "14px sans-serif",
+  offsetX: 0,
+  offsetY: -20,
+  showPoints: true,
+  showSegments: true,
+  units: "m",
+  area: "m²",
+  angle: "deg",
+  precision: 2,
+  coordinatePrecision: 6,
+  sampleSpacing: 30,
+  maxSamples: 512,
+  terrainLevel: 13,
+  count: 0
+};
+const tool = new MeasurementTool(viewer, {
+  style: getStyle(),
+  units: getUnits(),
+  clampToGround: params.clamp,
+  editable: params.editable,
+  sampleSpacing: params.sampleSpacing,
+  maxSamples: params.maxSamples,
+  terrainLevel: params.terrainLevel
+});
 const pane = new Pane({ title: "空间测量", container: get("controls") });
-pane
+
+// 地形与采样：切换地形源、设置默认贴地行为以及运行时重采样参数。
+const terrainFolder = pane.addFolder({ title: "地形与采样" });
+// 保留绑定控件引用，绘制期间禁用贴地开关，避免切换后当前测量状态不一致。
+const clamp = terrainFolder.addBinding(params, "clamp", { label: "贴地" });
+clamp.on("change", ({ value }) => tool.setDefaultClampToGround(value));
+terrainFolder
   .addBinding(params, "surface", { label: "地形", options: { 模拟山地: "mountain", 椭球: "flat" } })
   .on("change", ({ value }) => {
     tool.cancel();
     viewer.terrainProvider = value === "mountain" ? mountains : new Cesium.EllipsoidTerrainProvider();
   });
-const clamp = pane.addBinding(params, "clamp", { label: "贴地" });
-pane.addBinding(params, "color", { label: "线条颜色" }).on("change", () => tool.setStyle(getStyle()));
-pane
-  .addBinding(params, "units", {
-    label: "显示单位",
-    options: { "m · m² · °": "m", "km · km² · °": "km", "ft · ft² · °": "ft" }
-  })
-  .on("change", ({ value }) => tool.setUnits({ length: value, area: value + "²" }));
+/** 绑定采样参数控件，修改后由工具校验并重新采样已有贴地测量。 */
+const bindSampling = (key, options) => {
+  terrainFolder.addBinding(params, key, options).on("change", ({ value }) => tool.setSampling({ [key]: value }));
+};
+bindSampling("sampleSpacing", { label: "采样间距", min: 0.1, max: 1000, step: 0.1 });
+bindSampling("maxSamples", { label: "采样上限", min: 2, max: 4096, step: 1 });
+bindSampling("terrainLevel", { label: "地形层级", min: 0, max: 30, step: 1 });
+
+// 单位与精度：只影响读数和标注格式，不改变原始测量数值。
+const unitsFolder = pane.addFolder({ title: "单位与精度" });
+/** 绑定单位或精度控件；面板字段名与 MeasurementUnits 字段名不完全一致时通过 unitKey 映射。 */
+const bindUnits = (key, unitKey, options) => {
+  unitsFolder.addBinding(params, key, options).on("change", ({ value }) => tool.setUnits({ [unitKey]: value }));
+};
+bindUnits("units", "length", {
+  label: "显示单位",
+  options: { 米: "m", 千米: "km", 英尺: "ft", 英里: "mi" }
+});
+bindUnits("area", "area", {
+  label: "面积单位",
+  options: { 平方米: "m²", 平方千米: "km²", 公顷: "ha", 平方英尺: "ft²", 英亩: "acre" }
+});
+bindUnits("angle", "angle", { label: "角度单位", options: { 度: "deg", 弧度: "rad" } });
+bindUnits("precision", "precision", { label: "小数位数", min: 0, max: 12, step: 1 });
+bindUnits("coordinatePrecision", "coordinatePrecision", { label: "坐标小数位", min: 0, max: 12, step: 1 });
+
+// 图形样式：任一字段变化后根据面板当前状态生成完整样式并刷新已有测量。
+const styleFolder = pane.addFolder({ title: "图形样式" });
+/** 绑定样式字段，修改后同步完整样式配置。 */
+const bindStyle = (key, options) => {
+  styleFolder.addBinding(params, key, options).on("change", () => tool.setStyle(getStyle()));
+};
+bindStyle("color", { label: "线条颜色" });
+bindStyle("fillColor", { label: "填充颜色" });
+bindStyle("lineWidth", { label: "线宽", min: 0.5, max: 20, step: 0.5 });
+bindStyle("pointColor", { label: "节点颜色" });
+bindStyle("pointSize", { label: "节点大小", min: 1, max: 40, step: 1 });
+bindStyle("labelColor", { label: "文字颜色" });
+bindStyle("labelBackground", { label: "标注背景" });
+bindStyle("font", { label: "字体" });
+bindStyle("offsetX", { label: "标注横偏移", min: -200, max: 200, step: 1 });
+bindStyle("offsetY", { label: "标注纵偏移", min: -200, max: 200, step: 1 });
+bindStyle("showPoints", { label: "显示节点" });
+bindStyle("showSegments", { label: "显示分段" });
+styleFolder.addBinding(params, "editable", { label: "允许编辑" }).on("change", ({ value }) => tool.setEditable(value));
 
 const modes = {
   distance: "距离",
@@ -93,12 +169,37 @@ function addAction(title, action) {
 }
 
 /**
- * 根据面板颜色生成测量样式覆盖项。
- * @returns {{ lineColor: Cesium.Color, fillColor: Cesium.Color }} 线条与半透明填充颜色
+ * 根据面板当前配置生成完整测量样式。
+ * @returns {object} 颜色、线宽、节点、标注与显示开关等样式字段
  */
 function getStyle() {
-  const lineColor = Cesium.Color.fromCssColorString(params.color);
-  return { lineColor, fillColor: lineColor.withAlpha(0.25) };
+  return {
+    lineColor: Cesium.Color.fromCssColorString(params.color),
+    fillColor: Cesium.Color.fromCssColorString(params.fillColor),
+    pointColor: Cesium.Color.fromCssColorString(params.pointColor),
+    pointSize: params.pointSize,
+    lineWidth: params.lineWidth,
+    labelColor: Cesium.Color.fromCssColorString(params.labelColor),
+    labelBackground: Cesium.Color.fromCssColorString(params.labelBackground),
+    font: params.font,
+    pixelOffset: new Cesium.Cartesian2(params.offsetX, params.offsetY),
+    showPoints: params.showPoints,
+    showSegments: params.showSegments
+  };
+}
+
+/**
+ * 根据面板配置生成测量单位与精度设置。
+ * @returns {object} 长度、面积、角度单位及小数位数
+ */
+function getUnits() {
+  return {
+    length: params.units,
+    area: params.area,
+    angle: params.angle,
+    precision: params.precision,
+    coordinatePrecision: params.coordinatePrecision
+  };
 }
 
 let selectedId;
@@ -138,6 +239,7 @@ const unsubscribe = tool.changed.addEventListener(({ type, result }) => {
 
 /**
  * 展示当前测量读数与剖面折线图。
+ * 悬停剖面图时同步显示对应位置读数，并在地图上高亮最近采样点。
  * @param {object | undefined} result 测量结果；无结果时清空显示
  */
 function showReading(result) {
@@ -145,7 +247,10 @@ function showReading(result) {
   get("reading").textContent = result ? result.text + (status[result.terrain] ?? "") : "";
   const samples = result?.profile;
   get("profile").hidden = !samples?.length;
-  if (!samples?.length) return;
+  if (!samples?.length) {
+    tool.setProfileCursor(undefined);
+    return;
+  }
 
   // 横轴是累计水平距离，纵轴是椭球高。平坦地形绘制为居中的水平线。
   const heights = samples.map(point => point.height);
@@ -161,14 +266,17 @@ function showReading(result) {
   get("line").setAttribute("d", line);
   get("fill").setAttribute("d", line + " V72 H0 Z");
   const unit = params.units;
-  const scale = { m: 1, km: 1000, ft: 0.3048 }[unit];
-  const format = value => (value / scale).toFixed(unit === "km" ? 3 : 1);
+  // 各长度单位换算为米的系数，需与 MeasurementUnits 支持的单位保持一致。
+  const scales = { m: 1, km: 1000, ft: 0.3048, mi: 1609.344 };
+  const scale = scales[unit] ?? 1;
+  const format = value => (value / scale).toFixed(params.precision);
   const summary = `高程 ${format(low)} – ${format(high)} ${unit} · 水平 ${format(end)} ${unit}`;
   const chart = get("profile").querySelector("svg");
   const guide = get("guide");
   const showSummary = () => {
     guide.removeAttribute("d");
     get("range").textContent = summary;
+    tool.setProfileCursor(undefined);
   };
   showSummary();
   chart.onpointerleave = showSummary;
@@ -178,6 +286,7 @@ function showReading(result) {
     const point = samples.reduce((a, b) => (Math.abs(a.distance - d) < Math.abs(b.distance - d) ? a : b));
     guide.setAttribute("d", `M${end ? (point.distance / end) * 230 : 0} 0 V72`);
     get("range").textContent = `高程 ${format(point.height)} ${unit} · 水平 ${format(point.distance)} ${unit}`;
+    tool.setProfileCursor(result, point.distance);
   };
 }
 

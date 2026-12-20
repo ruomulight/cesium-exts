@@ -24,7 +24,7 @@ export type { RadarPosition, RadarScanOptions } from "./src/effect/radar";
 export { GlowWallPrimitive } from "./src/effect/wall";
 export type { GlowWallFlowAxis, GlowWallImageRepeat, GlowWallOptions, GlowWallPosition } from "./src/effect/wall";
 
-export { calculateMeasurement, formatMeasurement, MeasurementTool } from "./src/measure";
+export { calculateMeasurement, formatMeasurement, MeasurementTool, profilePosition } from "./src/measure";
 export type {
   MeasurementCalculationOptions,
   MeasurementCoordinate,
