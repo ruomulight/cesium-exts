@@ -2,9 +2,9 @@ import type { Scene } from "cesium";
 
 import type { AtmosphereResources } from "./AtmosphereResources";
 
-import { type AtmosphereTarget, resolveScene } from "../integration/CesiumSceneAdapter";
-import { hillaireModel, type HillaireResources } from "../models/hillaire/HillaireModel";
-import { hillairePostProcessRenderer } from "../renderers/HillairePostProcessRenderer";
+import { hillaireModel, type HillaireResources } from "../hillaire/HillaireModel";
+import { hillairePostProcessRenderer } from "../hillaire/HillairePostProcessRenderer";
+import { type AtmosphereTarget, resolveScene } from "../shared/CesiumSceneAdapter";
 import { type AtmosphereOptions, resolveAtmosphereParameters } from "./AtmosphereParameters";
 import { type AtmospherePipeline, defineAtmospherePipeline } from "./AtmospherePipeline";
 

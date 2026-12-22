@@ -12,21 +12,20 @@ import {
 } from "cesium";
 
 import type { AtmosphereRenderer } from "../core/AtmospherePipeline";
-import type { AtmosphereLut } from "../models/hillaire/HillaireLUT";
-import type { HillaireResources } from "../models/hillaire/HillaireModel";
+import type { AtmosphereLut } from "./HillaireLUT";
+import type { HillaireResources } from "./HillaireModel";
 
-import { createHillaireViewCache } from "../cache/HillaireViewCache";
+import { computeMoonDirectionECEF, computeMoonFixedToECEFMatrix } from "../celestial/celestialDirections";
 import {
   assertGlobeScene,
   getSceneContext,
   resolvePostHdrDatatype,
   takeOverAtmosphereScene
-} from "../integration/CesiumSceneAdapter";
-import { attachHillaireGlobeLighting } from "../integration/HillaireGlobeLighting";
-import { GROUND_RADIUS } from "../models/hillaire/atmosphereMedium";
-import { hillaireFragmentShader } from "../models/hillaire/shaders";
-import { computeMoonDirectionECEF, computeMoonFixedToECEFMatrix } from "../shared/celestialDirections";
-import { buildTonemapFragmentShader } from "../shared/tonemap.frag";
+} from "../shared/CesiumSceneAdapter";
+import { GROUND_RADIUS } from "./atmosphereMedium";
+import { attachHillaireGlobeLighting } from "./HillaireGlobeLighting";
+import { createHillaireViewCache } from "./HillaireViewCache";
+import { buildTonemapFragmentShader, hillaireFragmentShader } from "./shaders";
 
 /**
  * Hillaire 后处理渲染器。
@@ -51,7 +50,8 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
     const context = getSceneContext(scene);
     const restore = takeOverAtmosphereScene(scene, lighting.skyBox);
     const textures: Texture[] = [];
-    const passes: PostProcessStage[] = [];
+    const passes: (PostProcessStage | PostProcessStageComposite)[] = [];
+    let releaseClouds: (() => void) | undefined;
     let destroyed = false;
     let pipeline: PostProcessStageComposite | undefined;
     let stopMoon: (() => void) | undefined;
@@ -97,6 +97,7 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
         }
       } finally {
         try {
+          releaseClouds?.();
           viewCache?.destroy();
           for (const texture of textures) {
             if (!texture.isDestroyed()) texture.destroy();
@@ -180,6 +181,12 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
           }
         })
       );
+      // 云层在线性空间叠到天空和场景上，最后统一曝光和色调映射。
+      if (parameters.clouds) {
+        const clouds = parameters.clouds.attach(scene, media, worldToAtmosphere, datatype);
+        releaseClouds = clouds.destroy;
+        passes.push(clouds.stage);
+      }
       passes.push(
         new PostProcessStage({
           name: "hillaire-tonemap",

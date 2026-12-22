@@ -21,9 +21,9 @@ import {
 
 import type { AtmosphereParameters } from "../core/AtmosphereParameters";
 
-import { GROUND_RADIUS, TOP_RADIUS } from "../models/hillaire/atmosphereMedium";
-import { AP_SLICES, buildViewLutShader } from "../models/hillaire/shaders/hillaire.frag";
 import { FullscreenPass } from "../shared/FullscreenPass";
+import { GROUND_RADIUS, TOP_RADIUS } from "./atmosphereMedium";
+import { AP_SLICES, buildViewLutShader } from "./shaders";
 
 /** 模型侧共享的 LUT uniform 闭包表。 */
 type Uniforms = Record<string, () => unknown>;

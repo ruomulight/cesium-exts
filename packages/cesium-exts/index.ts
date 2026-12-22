@@ -56,3 +56,6 @@ export type {
 } from "./src/utils";
 
 export { WindLayer } from "./src/visualization/wind";
+
+export { CloudPrimitive } from "./src/volumecloud";
+export type { CloudOptions, CloudWeatherMap, CloudSettings } from "./src/volumecloud";

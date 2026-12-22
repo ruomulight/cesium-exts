@@ -10,6 +10,6 @@ export type { AtmosphereModel, AtmospherePipeline, AtmosphereRenderer } from "./
 export type { AtmosphereQuality, AtmosphereResolution } from "./core/AtmosphereQuality";
 export type { AtmosphereResources } from "./core/AtmosphereResources";
 export { AtmosphereSystem } from "./core/AtmosphereSystem";
-export type { AtmosphereTarget } from "./integration/CesiumSceneAdapter";
-export { hillaireModel, type HillaireResources } from "./models/hillaire/HillaireModel";
-export { hillairePostProcessRenderer } from "./renderers/HillairePostProcessRenderer";
+export { hillaireModel, type HillaireResources } from "./hillaire/HillaireModel";
+export { hillairePostProcessRenderer } from "./hillaire/HillairePostProcessRenderer";
+export type { AtmosphereTarget } from "./shared/CesiumSceneAdapter";

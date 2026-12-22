@@ -275,7 +275,23 @@ declare module "cesium" {
       wrapS?: TextureWrap;
       /** T 方向（垂直）环绕模式 */
       wrapT?: TextureWrap;
+      /** 3D 纹理的深度方向。 */
+      wrapR?: TextureWrap;
     });
+  }
+
+  /** Cesium WebGL 2 三维纹理。 */
+  export class Texture3D {
+    constructor(options: {
+      context: Context;
+      source: { width: number; height: number; depth: number; arrayBufferView: Uint8Array };
+      pixelFormat: PixelFormat;
+      pixelDatatype: PixelDatatype;
+      sampler: Sampler;
+      flipY: boolean;
+    });
+    isDestroyed(): boolean;
+    destroy(): void;
   }
 
   /**

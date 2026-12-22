@@ -1,3 +1,4 @@
+import type { CloudPrimitive } from "../../volumecloud";
 import type { AtmosphereQuality, AtmosphereResolution } from "./AtmosphereQuality";
 
 /**
@@ -27,6 +28,8 @@ export interface HillaireMoonOptions {
  * {@link AtmosphereSystem} 的初始化选项。
  */
 export interface AtmosphereOptions {
+  /** 可选的体积云层，与内置 Hillaire 渲染器共享大气查找表和色调映射。 */
+  clouds?: CloudPrimitive;
   /** 月球外观与光照配置。 */
   moon?: HillaireMoonOptions;
   /** 大气模型标识，默认 `"hillaire"`。 */
@@ -69,6 +72,8 @@ export interface AtmosphereOptions {
  * 经过校验、填充默认值并冻结的大气参数。
  */
 export interface AtmosphereParameters {
+  /** 由大气渲染器挂载的体积云层。 */
+  readonly clouds?: CloudPrimitive;
   /** 冻结后的月球配置。 */
   readonly moon: Readonly<HillaireMoonOptions>;
   /** 模型标识。 */
@@ -126,6 +131,7 @@ export function resolveAtmosphereParameters(options: AtmosphereOptions): Atmosph
   }
 
   return Object.freeze({
+    ...(options.clouds && { clouds: options.clouds }),
     moon: Object.freeze({ ...moon }),
     model: options.model ?? "hillaire",
     renderer: options.renderer ?? "post-process",

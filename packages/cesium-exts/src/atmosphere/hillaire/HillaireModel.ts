@@ -1,11 +1,11 @@
 import type { Scene } from "cesium";
 
-import type { AtmosphereModel } from "../../core/AtmospherePipeline";
-import type { AtmosphereResources } from "../../core/AtmosphereResources";
+import type { AtmosphereModel } from "../core/AtmospherePipeline";
+import type { AtmosphereResources } from "../core/AtmosphereResources";
 
-import { getSceneContext } from "../../integration/CesiumSceneAdapter";
-import { defaultMoonTextures } from "../../moonAssets";
-import { loadMoonTextures, type MoonTextures } from "../../shared/moonTexture";
+import { loadMoonTextures, type MoonTextures } from "../celestial/moonTexture";
+import { defaultMoonTextures } from "../moonAssets";
+import { getSceneContext } from "../shared/CesiumSceneAdapter";
 import { type AtmosphereLut, buildMultipleScatteringLut, buildTransmittanceLut, type HillaireLUT } from "./HillaireLUT";
 
 /**

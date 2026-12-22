@@ -1,0 +1,8 @@
+title: Volumetric Clouds
+description: 在 Hillaire 大气中观察全球体积云，从地面飞越云层，切换到日落与轨道视角。调节云量、云层高度、风速、风向与地面云影，对比不同采样步数的效果。
+labels:
+  - Atmosphere
+  - Clouds
+  - Effects
+  - cesium-exts
+thumbnail: thumbnail.jpg
