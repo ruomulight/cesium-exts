@@ -55,34 +55,27 @@ void main() {
 }`;
 }
 
-/**
- * Hillaire 大气散射主后处理片段着色器。
- *
- * 结合深度缓冲与场景颜色重建世界方向，合成天空/空气透视 LUT 或直接积分的大气散射、
- * 太阳圆盘、月盘/月面纹理与月夜辉光，并输出线性 HDR 颜色供色调映射阶段处理。
- */
-export const hillaireFragmentShader = `${scatteringGLSL}
-${LOG_DEPTH_GLSL}
-uniform highp sampler2D colorTexture;
-uniform highp sampler2D depthTexture;
-uniform highp sampler2D u_skyView;
+/** 地景和云层共用切片布局、地平线分区及缓存边缘的过渡。 */
+export const aerialPerspectiveGLSL = `
 uniform highp sampler2D u_aerialView;
-uniform float u_skyWeight;
 uniform float u_aerialWeight;
-uniform float u_starBrightness;
-uniform bool u_drawSun;
-uniform bool u_drawMoon;
-uniform vec3 u_worldToAtmosphere;
-${moonGLSL}
-in vec2 v_textureCoordinates;
+
+float aerialWeight(float end) {
+  if (u_aerialWeight <= 0.0 || end >= AP_RANGE) return 0.0;
+  return u_aerialWeight * (1.0 - smoothstep(AP_LAST - 2.0, AP_LAST, sqrt(end / AP_RANGE) * AP_LAST));
+}
 
 void aerialSlice(vec2 pixel, vec2 size, float slice, out vec3 light, out vec3 loss) {
   pixel.y += slice * (size.y / ${AP_SLICES}.0);
-  light = texture(u_aerialView, pixel / size).rgb;
-  loss = texture(u_aerialView, vec2(size.x - 0.5, pixel.y) / size).rgb;
+  light = textureLod(u_aerialView, pixel / size, 0.0).rgb;
+  loss = textureLod(u_aerialView, vec2(size.x - 0.5, pixel.y) / size, 0.0).rgb;
 }
 
-void sampleAerial(vec2 uv, bool groundSide, float range, float end, out vec3 light, out vec3 throughput) {
+void sampleAerial(vec3 origin, vec3 ray, vec3 sun, vec2 surface, float atmosphereExit, float end,
+                  out vec3 light, out vec3 throughput) {
+  vec2 uv = viewUv(normalize(origin), ray, sun, viewSplitAngle(length(origin), true));
+  bool groundSide = surface.x >= 0.0 && surface.y >= surface.x && surface.x <= AP_RANGE;
+  float range = groundSide ? surface.x : clamp(atmosphereExit, 0.001, AP_RANGE);
   vec2 size = vec2(textureSize(u_aerialView, 0));
   float rows = size.y / ${AP_SLICES}.0;
   float split = floor(0.5 * rows);
@@ -108,6 +101,27 @@ void sampleAerial(vec2 uv, bool groundSide, float range, float end, out vec3 lig
   light *= range;
   throughput = max(vec3(0.0), 1.0 - loss * range);
 }
+`;
+
+/**
+ * Hillaire 大气散射主后处理片段着色器。
+ *
+ * 结合深度缓冲与场景颜色重建世界方向，合成天空/空气透视 LUT 或直接积分的大气散射、
+ * 太阳圆盘、月盘/月面纹理与月夜辉光，并输出线性 HDR 颜色供色调映射阶段处理。
+ */
+export const hillaireFragmentShader = `${scatteringGLSL}
+${aerialPerspectiveGLSL}
+${LOG_DEPTH_GLSL}
+uniform highp sampler2D colorTexture;
+uniform highp sampler2D depthTexture;
+uniform highp sampler2D u_skyView;
+uniform float u_skyWeight;
+uniform float u_starBrightness;
+uniform bool u_drawSun;
+uniform bool u_drawMoon;
+uniform vec3 u_worldToAtmosphere;
+${moonGLSL}
+in vec2 v_textureCoordinates;
 
 void main() {
   vec4 sceneColor = texture(colorTexture, v_textureCoordinates);
@@ -148,23 +162,18 @@ void main() {
   vec3 transmittance = vec3(1.0);
   vec3 radiance = vec3(0.0);
   bool skyPixel = !hitsGround && !hasGeometry;
-  float weight = skyPixel ? u_skyWeight : u_aerialWeight;
-  if (!skyPixel && end > AP_RANGE) weight = 0.0;
+  float weight = skyPixel ? u_skyWeight : aerialWeight(end);
   if (weight > 0.0) {
-    vec3 up = normalize(origin);
-    vec2 uv = viewUv(up, ray, sun, viewSplitAngle(length(origin), !skyPixel));
     if (skyPixel) {
+      vec3 up = normalize(origin);
+      vec2 uv = viewUv(up, ray, sun, viewSplitAngle(length(origin), false));
       // Avoid filtering across the geometric horizon, where ground occludes the sky.
       float rowCount = float(textureSize(u_skyView, 0).y);
       uv.y = min(uv.y, (floor(rowCount * 0.5) - 1.0) / (rowCount - 1.0));
       radiance = texture(u_skyView, lutUv(u_skyView, uv)).rgb;
       transmittance = boundaryTransmittance(length(origin), dot(up, ray));
     } else {
-      bool groundSide = hitsGround && surface.x <= AP_RANGE;
-      float range = groundSide ? surface.x : clamp(atmosphere.y, 0.001, AP_RANGE);
-      sampleAerial(uv, groundSide, range, end, radiance, transmittance);
-      // 仅在接近缓存的绝对距离上限时过渡到直接积分。
-      weight *= 1.0 - smoothstep(AP_LAST - 2.0, AP_LAST, sqrt(end / AP_RANGE) * AP_LAST);
+      sampleAerial(origin, ray, sun, surface, atmosphere.y, end, radiance, transmittance);
     }
   }
   if (weight < 1.0) {

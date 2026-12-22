@@ -97,6 +97,7 @@ export class CloudPrimitive {
     };
     try {
       const rotation = Matrix3.clone(Matrix3.IDENTITY);
+      const enabled = () => this.show && this.current.coverage > 0 && this.current.density > 0;
       stopWind = trackWind(scene, worldScale, rotation, () => this.current);
       if (this.temporal) {
         history = createCloudHistory(
@@ -105,7 +106,7 @@ export class CloudPrimitive {
           worldScale,
           rotation,
           datatype,
-          () => (this.show ? this.current : undefined),
+          () => (enabled() ? this.current : undefined),
           textures.weather
         );
       }
@@ -114,7 +115,7 @@ export class CloudPrimitive {
         u_weather: () => textures.weather,
         u_noise: () => textures.noise,
         u_wind: () => rotation,
-        u_enabled: () => this.show && this.current.coverage > 0 && this.current.density > 0,
+        u_enabled: enabled,
         u_coverage: () => this.current.coverage,
         u_density: () => this.current.density,
         u_bottom: () => this.current.baseHeight * 0.001,
@@ -135,7 +136,12 @@ export class CloudPrimitive {
           name: "volumecloud-resolve",
           fragmentShader: cloudCompositeShader,
           pixelDatatype: datatype,
-          uniforms: { ...common, u_cloud: march.name, u_shadow: () => this.current.shadowStrength }
+          uniforms: {
+            ...common,
+            u_cloud: march.name,
+            u_historyValid: history?.uniforms.u_historyValid ?? false,
+            u_shadow: () => this.current.shadowStrength
+          }
         })
       );
       // 两个阶段都读取原始深度，合成阶段还要保留全分辨率的天空和地景。

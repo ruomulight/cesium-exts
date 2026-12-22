@@ -183,7 +183,13 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
       );
       // 云层在线性空间叠到天空和场景上，最后统一曝光和色调映射。
       if (parameters.clouds) {
-        const clouds = parameters.clouds.attach(scene, media, worldToAtmosphere, datatype);
+        const { u_aerialView, u_aerialWeight } = viewCache.uniforms;
+        const clouds = parameters.clouds.attach(
+          scene,
+          { ...media, u_aerialView, u_aerialWeight },
+          worldToAtmosphere,
+          datatype
+        );
         releaseClouds = clouds.destroy;
         passes.push(clouds.stage);
       }
