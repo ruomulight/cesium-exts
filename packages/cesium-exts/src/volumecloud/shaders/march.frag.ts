@@ -36,30 +36,31 @@ float phaseHG(float cosine, float g) {
   return (1.0 - g*g) / pow(1.0 + g*g - 2.0*g*cosine, 1.5);
 }
 
-// 从当前采样点开始，以递增步长估计到太阳的消光。局部切平面上近似高度。
-float sunDepth(vec3 p, vec3 sun, CloudLayer layer, float distanceKm, float h, float cosine, float density) {
-  // 远景已滤去小云团，沿太阳方向用剩余云厚近似光程，避免重复采样平均密度。
-  float remaining = (layer.ceiling - h) * (u_top - u_bottom);
-  float column = density * min(4.0, 0.65 * remaining / max(0.05, cosine));
-  if (distanceKm >= 450.0) return column * u_density * EXTINCTION;
+// Michelic §5 的六点太阳射线。靠近日照面用短步，最后一步裁到局部云层边界。
+float sunDepth(vec3 p, vec3 sun, CloudLayer layer, float footprint, float h, float cosine, float density) {
+  float thickness = u_top - u_bottom;
+  float remaining = (cosine >= 0.0 ? layer.ceiling - h : h) * thickness;
+  float exitKm = remaining / max(0.001, abs(cosine));
+  float column = density * min(5.0, 0.65 * exitKm);
+  float extinction = u_density * EXTINCTION;
+  if (footprint >= 1.25) return column * extinction;
 
-  float depth = 0.035 * density;
-  float stepKm = 0.14;
-  float offset = 0.035;
-  float slope = cosine / (u_top - u_bottom);
-  for (int i = 0; i < 4; ++i) {
-    float s = offset + 0.42 * stepKm;
-    float sampleHeight = h + s * slope;
-    if (sampleHeight >= layer.ceiling || sampleHeight <= 0.0) break;
-    depth += stepKm * layerDensity(p + sun * s, sampleHeight, layer, distanceKm, false);
-    if (depth * u_density > 1.7) break;
+  float stepKm = min(0.085, 0.04 * thickness * layer.ceiling);
+  float offset = min(0.25 * stepKm, exitKm);
+  float depth = offset * density;
+  for (int i = 0; i < 6; ++i) {
+    if (offset >= exitKm || depth * extinction > 18.0) break;
+    stepKm = min(stepKm, exitKm - offset);
+    float s = offset + 0.5 * stepKm;
+    float d = layerDensity(p + sun * s, h + s * cosine / thickness, layer, footprint, false);
+    depth += stepKm * max(0.0, d);
     offset += stepKm;
-    stepKm *= 2.65;
+    stepKm *= 2.15;
   }
-  return mix(depth, column, smoothstep(120.0, 450.0, distanceKm)) * u_density * EXTINCTION;
+  return mix(depth, column, smoothstep(0.35, 1.25, footprint)) * extinction;
 }
 
-vec3 cloudLight(vec3 p, vec3 sun, CloudLayer layer, float radius, float distanceKm, float phase, float density) {
+vec3 cloudLight(vec3 p, vec3 sun, CloudLayer layer, float radius, float footprint, vec3 phases, float density) {
   float height = radius - GROUND;
   float cosine = dot(p, sun) / radius;
   float h = (height - u_bottom) / (u_top - u_bottom);
@@ -67,26 +68,55 @@ vec3 cloudLight(vec3 p, vec3 sun, CloudLayer layer, float radius, float distance
   vec3 sky = multipleScattering(height, cosine);
   float day = smoothstep(-0.12, 0.28, cosine);
   float t = h / layer.ceiling;
-  vec3 ambient = (vec3(0.0015, 0.0025, 0.005) + day * vec3(0.078, 0.135, 0.265) + 1.65 * sky)
-    * (0.33 + 1.12 * t);
+  vec3 ambient = (vec3(0.0015, 0.0025, 0.005) + day * vec3(0.09, 0.15, 0.28) + 1.65 * sky)
+    * (0.42 + 1.05 * t);
   if (max(sunlight.r, sunlight.b) < 0.001) return ambient;
-  float tau = sunDepth(p, sun, layer, distanceKm, h, cosine, density);
-  // 多次散射逐阶趋向各向同性。让透光的云缘和厚云底保留不同的天空补光。
-  float direct = phase * exp(-1.55 * tau);
-  float multiple = 0.41 * mix(1.0, phase, 0.12) * exp(-0.56 * tau) + 0.22 * exp(-0.115 * tau);
-  float powder = 1.0 - 0.74 * exp(-density * 5.0);
-  float occlusion = exp(-0.31 * tau);
-  return ambient * (0.44 + 0.56 * occlusion) + sunlight * (direct + multiple) * powder * 2.35;
+  float tau = sunDepth(p, sun, layer, footprint, h, cosine, density);
+  // Skybolt 的三阶多次散射，复用同一条光路，逐阶降低消光、反照率和方向性。
+  float scattered = dot(phases, exp(-tau * vec3(1.0, 0.5, 0.25)));
+  float powder = 1.0 - 0.65 * exp(-density * 5.5);
+  float diffuse = 1.0 / (1.0 + tau);
+  return ambient * (0.58 + 0.42 * diffuse) + sunlight * (1.78 * scattered * powder + 0.14 * diffuse);
 }
 
-struct CloudIntegral {
+// 每段使用整条射线的前向透射率加权。背景已经过大气处理，只需补回各段遮住的前景空气。
+struct CloudSlice {
   vec3 light;
-  float throughput;
+  float opacity;
   float distanceSum;
 };
 
-void marchSegment(CloudRay view, float start, float end, float jitter, float phase, inout CloudIntegral accum) {
+void addSample(inout CloudSlice slice, vec3 light, float weight, float distanceKm) {
+  slice.light += weight * light;
+  slice.opacity += weight;
+  slice.distanceSum += weight * distanceKm;
+}
+
+vec3 aerialSliceLight(CloudRay view, CloudSlice slice) {
+  if (slice.opacity <= 0.0) return vec3(0.0);
+  float distanceKm = slice.distanceSum / slice.opacity;
+  vec3 transmittance;
+  vec3 aerial = cloudAerial(view.origin, view.direction, view.sun, distanceKm, transmittance);
+  // 低空散射光也会被上方大范围云层遮挡。大气外的真空段不参与估算。
+  vec3 middle = view.origin + view.direction * (0.5 * distanceKm);
+  if (u_shadow > 0.0 && length(middle) < GROUND + u_top) {
+    float below = 1.0 - smoothstep(u_bottom, u_top, length(middle) - GROUND);
+    float cover = globalCover(weatherAt(u_wind * middle));
+    aerial *= 1.0 - 0.55 * u_shadow * below * cover * (1.0 - exp(-u_density * 2.0));
+  }
+  return slice.light * transmittance + 13.0 * slice.opacity * aerial;
+}
+
+struct CloudIntegral {
+  CloudSlice front;
+  CloudSlice back;
+  float split;
+  float throughput;
+};
+
+void marchSegment(CloudRay view, float start, float end, float jitter, vec3 phases, inout CloudIntegral accum) {
   if (end <= start || accum.throughput < 0.01) return;
+  if (accum.front.opacity > 0.0) accum.split = start;
   float budget = mix(u_maxSteps, min(u_maxSteps, 24.0), smoothstep(10.0, 160.0, start));
   budget = mix(budget, 6.0, smoothstep(180.0, 1100.0, start));
   float span = end - start;
@@ -108,9 +138,12 @@ void marchSegment(CloudRay view, float start, float end, float jitter, float pha
     lastWeather = weatherAt(origin + direction * end);
   }
   float previous = start;
+  float pixelAngle = 2.0 / (czm_projection[1][1] * czm_viewport.w);
   float index = 0.0;
   float stride = 1.0;
   float lightEnd = -1.0;
+  // 抖动复用距离，避免步长跨过固定阈值时整行像素同时改变采样频率。
+  float reuse = min(mix(0.055, 0.165, jitter), 0.04 * (u_top - u_bottom));
   vec3 light = vec3(0.0);
   for (int i = 0; i < 128; ++i) {
     if (index >= count || accum.throughput < 0.01) break;
@@ -125,7 +158,7 @@ void marchSegment(CloudRay view, float start, float end, float jitter, float pha
     if (weatherWeight > 0.0) weather = mix(weather, weatherAt(p), weatherWeight);
     // 步长过大时滤去小于采样间隔的细节，避免掠射角方向的走样。
     float stepKm = next - previous;
-    float footprint = max(distanceKm, min(100.0, 30.0 * stepKm));
+    float footprint = max(distanceKm * pixelAngle, min(0.30, 0.15 * stepKm));
     float radius = length(p);
     float h = (radius - GROUND - u_bottom) / (u_top - u_bottom);
     CloudLayer layer = cloudLayer(p, weather, footprint);
@@ -135,17 +168,18 @@ void marchSegment(CloudRay view, float start, float end, float jitter, float pha
       float weight = opacity * accum.throughput;
       // 消光逐步积分。同一云团内相邻的短步共用一次入射光估计，穿过空隙后重新计算。
       if (distanceKm > lightEnd) {
-        light = cloudLight(p, sun, layer, radius, footprint, phase, density);
-        lightEnd = distanceKm + min(0.125, 0.04 * (u_top - u_bottom));
+        light = cloudLight(p, sun, layer, radius, footprint, phases, density);
+        lightEnd = distanceKm + reuse * smoothstep(0.0, 1.5, distanceKm);
       }
-      accum.light += weight * light;
-      accum.distanceSum += weight * distanceKm;
+      if (accum.front.opacity == 0.0) accum.split = distanceKm + 8.0;
+      if (distanceKm < accum.split) addSample(accum.front, light, weight, distanceKm);
+      else addSample(accum.back, light, weight, distanceKm);
       accum.throughput *= 1.0 - opacity;
     } else {
       lightEnd = -1.0;
     }
-    // 未命中时合并接下来的两步，仍按实际光程积分，避免漏掉稀薄云层。
-    stride = density == 0.0 ? 2.0 - smoothstep(0.07, 0.14, stepKm / stride) : 1.0;
+    // 只在等值面边界带以外合并两步，抑制穿过薄云轮廓时的漏采。
+    stride = density < 0.0 ? 2.0 - smoothstep(0.07, 0.14, stepKm / stride) : 1.0;
     previous = next;
   }
 }
@@ -168,13 +202,17 @@ void main() {
   #endif
   float cosine = clamp(dot(view.direction, view.sun), -1.0, 1.0);
   float phase = mix(phaseHG(cosine, -0.23), phaseHG(cosine, 0.72), 0.74);
-  CloudIntegral accum = CloudIntegral(vec3(0.0), 1.0, 0.0);
+  // phaseHG 以各向同性为 1，4π 归一化已并入光照强度。
+  const vec3 orders = vec3(1.0, 0.5, 0.25);
+  vec3 phases = orders * mix(vec3(1.0), vec3(phase), orders);
+  CloudSlice emptySlice = CloudSlice(vec3(0.0), 0.0, 0.0);
+  CloudIntegral accum = CloudIntegral(emptySlice, emptySlice, 0.0, 1.0);
   // 外壳区间扣除内壳。掠地平线时可同时看到近侧和远侧云层。
   if (inner.y > inner.x) {
-    marchSegment(view, start, min(end, inner.x), jitter, phase, accum);
-    marchSegment(view, max(start, inner.y), end, jitter, phase, accum);
+    marchSegment(view, start, min(end, inner.x), jitter, phases, accum);
+    marchSegment(view, max(start, inner.y), end, jitter, phases, accum);
   } else {
-    marchSegment(view, start, end, jitter, phase, accum);
+    marchSegment(view, start, end, jitter, phases, accum);
   }
   float opacity = 1.0 - accum.throughput;
   if (opacity < 0.0001) {
@@ -186,12 +224,11 @@ void main() {
     return;
   }
 
-  // 以消光加权平均距离为代表点，只积分相机到云之间的大气。太空段不产生散射。
-  float cloudDistance = accum.distanceSum / opacity;
-  vec3 transmittance;
-  vec3 aerial = cloudAerial(view.origin, view.direction, view.sun, cloudDistance, transmittance);
-  out_FragColor = vec4(accum.light * transmittance + opacity * 13.0 * aerial, opacity);
+  // Michelic 图 11–12 的分段耦合。近、远两段单独取空气透视，避免在云间空隙放置代表点。
+  vec3 radiance = aerialSliceLight(view, accum.front) + aerialSliceLight(view, accum.back);
+  out_FragColor = vec4(radiance, opacity);
   #ifdef CLOUD_HISTORY
+  float cloudDistance = (accum.front.distanceSum + accum.back.distanceSum) / opacity;
   out_FragColor = temporalCloud(out_FragColor, view.direction, cloudDistance);
   #endif
 }

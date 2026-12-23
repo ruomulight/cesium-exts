@@ -33,21 +33,39 @@ function valueNoise(seed: number) {
   };
 }
 
-/** 低频扰动拉伸天气系统，高频分量保留锋面和破碎云带。 */
+/** 沿球面流场回溯天气图，模拟锋面卷曲。只在创建程序化天气时执行。 */
 export function createWeatherMap(seed: number): CloudWeatherMap {
   const width = 512;
   const height = 256;
   const pixels = new Uint8Array(width * height * 4);
   const noise = valueNoise(seed);
+  const phase = Math.PI * noise(3, 7, 12);
   const channel = (value: number) => Math.round(Math.min(1, Math.max(0, value)) * 255);
   for (let row = 0; row < height; row++) {
     const latitude = (row / (height - 1) - 0.5) * Math.PI;
     const cos = Math.cos(latitude);
-    const z = Math.sin(latitude);
+    const sin = Math.sin(latitude);
+    // 中纬度的水平输运较强，赤道附近以局地对流为主。
+    const drift = 0.14 * sin * Math.sin(10 * latitude);
+    const step = 0.043 * Math.min(1, 4 * Math.abs(sin));
     for (let col = 0; col < width; col++) {
-      const longitude = ((col + 0.5) / width - 0.5) * 2 * Math.PI;
-      const x = cos * Math.cos(longitude);
-      const y = cos * Math.sin(longitude);
+      const longitude = ((col + 0.5) / width - 0.5) * 2 * Math.PI - drift;
+      let x = cos * Math.cos(longitude);
+      let y = cos * Math.sin(longitude);
+      let z = sin;
+      for (let i = 0; i < 4; i++) {
+        // 流函数为三个正弦波之和。法线与其解析梯度的叉积给出沿等值线的切向速度。
+        const dx = Math.cos(12 * x + phase);
+        const dy = Math.cos(13 * y - phase);
+        const dz = Math.cos(16 * z + phase);
+        const px = x - step * (y * dz - z * dy);
+        const py = y - step * (z * dx - x * dz);
+        const pz = z - step * (x * dy - y * dx);
+        const length = Math.sqrt(px * px + py * py + pz * pz);
+        x = px / length;
+        y = py / length;
+        z = pz / length;
+      }
       const u = x + 0.12 * noise(7 * x, 7 * y, 7 * z);
       const v = y + 0.12 * noise(7 * x, 7 * y, 7 * z + 11);
       const w = z + 0.08 * noise(9 * x, 9 * y, 9 * z + 22);
@@ -55,7 +73,7 @@ export function createWeatherMap(seed: number): CloudWeatherMap {
       const front = noise(u * 19, v * 19, w * 32);
       const fine = noise(u * 50, v * 50, w * 60);
       const index = 4 * (row * width + col);
-      pixels[index] = channel(0.5 + 0.49 * moisture + 0.35 * front + 0.22 * fine);
+      pixels[index] = channel(0.44 + 0.4 * moisture + 0.28 * front + 0.19 * fine);
       pixels[index + 1] = channel(0.52 + 0.58 * noise(u * 15, v * 15, w * 15 + 8));
       pixels[index + 2] = channel(0.32 + 0.51 * moisture + 0.18 * front);
       pixels[index + 3] = 255;

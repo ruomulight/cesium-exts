@@ -5,7 +5,6 @@ export const cloudCompositeShader = `${shared}
 uniform highp sampler2D colorTexture;
 uniform highp sampler2D u_cloud;
 uniform bool u_historyValid;
-uniform float u_shadow;
 
 vec4 reconstructCloud(vec2 uv, float center, float distanceKm) {
   ivec2 size = textureSize(u_cloud, 0);
@@ -51,7 +50,7 @@ vec4 reconstructCloud(vec2 uv, float center, float distanceKm) {
          weights.z * texelFetch(u_cloud, ivec2(lo.x, hi.y), 0) + weights.w * texelFetch(u_cloud, hi, 0);
 }
 
-// 沿地表到太阳的射线投影同一天气场。远处空气透视及夜侧不施加投影。
+// 沿地表到太阳的射线投影同一天气场。远景只保留天气系统尺度的遮蔽。
 float groundShadow(CloudRay view, vec3 point, float radius) {
   float b = dot(point, view.sun);
   if (b <= 0.0 || radius >= GROUND + u_top) return 1.0;
@@ -61,21 +60,26 @@ float groundShadow(CloudRay view, vec3 point, float radius) {
   vec2 limits = c / (sqrt(b * b + c) + b);
   float stepKm = (limits.y - limits.x) / 3.0;
   vec3 middle = u_wind * (point + view.sun * (0.5 * (limits.x + limits.y)));
+  vec3 weather = weatherAt(middle);
+  float strength = u_shadow * smoothstep(0.0, 0.2, b / radius);
+  float below = 1.0 - smoothstep(u_bottom, u_top, radius - GROUND);
+  float ambient = globalCover(weather) * below * (1.0 - exp(-u_density * 2.0));
+  float farWeight = smoothstep(5.0, 120.0, view.end);
+  if (farWeight >= 1.0) return 1.0 - strength * 0.36 * ambient;
   vec3 delta = (u_wind * view.sun) * stepKm;
 
   // 仅在三个采样点都足够接近时复用中点的天气。
   bool reuse = weatherSpan(middle, 2.0 * stepKm) < 0.125;
-  vec3 weather = weatherAt(middle);
   float tau = 0.0;
   for (int i = 0; i < 3; ++i) {
     vec3 p = middle + (float(i) - 1.0) * delta;
     vec3 sampleWeather = reuse || i == 1 ? weather : weatherAt(p);
     // 三点稀疏采样会放大单个密度峰，压低消光来软化投影边缘。
-    tau += 0.4 * EXTINCTION * u_density * stepKm * cloudDensity(p, sampleWeather, max(view.end, 18.0 * stepKm), false);
+    tau += 0.4 * EXTINCTION * u_density * stepKm * cloudDensity(p, sampleWeather, 0.06 * stepKm);
     if (tau > 5.3) break; // 剩余透射率低于 0.5%
   }
-  float strength = u_shadow * smoothstep(0.0, 0.2, b / radius) * (1.0 - smoothstep(5.0, 120.0, view.end));
-  return 1.0 - strength * (1.0 - exp(-tau));
+  float shadow = 0.85 * (1.0 - exp(-tau)) + 0.15 * ambient;
+  return 1.0 - strength * mix(shadow, 0.36 * ambient, farWeight);
 }
 
 void main() {
@@ -96,7 +100,7 @@ void main() {
     cloud = reconstructCloud(v_textureCoordinates, depth, view.end);
   }
   float shadow = 1.0;
-  if (u_shadow > 0.0 && view.end < 120.0 && cloud.a < 0.995) shadow = groundShadow(view, point, radius);
+  if (u_shadow > 0.0 && radius < GROUND + u_top && cloud.a < 0.995) shadow = groundShadow(view, point, radius);
   out_FragColor = vec4(cloud.rgb + (1.0 - cloud.a) * shadow * scene.rgb, scene.a);
 }
 `;

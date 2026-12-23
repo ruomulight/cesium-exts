@@ -1,7 +1,6 @@
 import {
   type Cartesian3,
   Color,
-  Matrix3,
   type PixelDatatype,
   PostProcessStage,
   PostProcessStageComposite,
@@ -10,6 +9,7 @@ import {
 
 import type { CloudWeatherMap } from "../weather/weatherMap";
 
+import { GROUND_RADIUS } from "../../atmosphere/hillaire/atmosphereMedium";
 import { getSceneContext } from "../../atmosphere/shared/CesiumSceneAdapter";
 import { createCloudHistory } from "../rendering/history";
 import { createCloudTextures } from "../rendering/textures";
@@ -88,17 +88,17 @@ export class CloudPrimitive {
     const textures = createCloudTextures(getSceneContext(scene), this.seed, this.weatherMap);
     const passes: PostProcessStage[] = [];
     let history: ReturnType<typeof createCloudHistory> | undefined;
-    let stopWind: (() => void) | undefined;
+    let wind: ReturnType<typeof trackWind> | undefined;
     const destroy = () => {
       history?.destroy();
-      stopWind?.();
+      wind?.destroy();
       textures.destroy();
       this.scene = undefined;
     };
     try {
-      const rotation = Matrix3.clone(Matrix3.IDENTITY);
       const enabled = () => this.show && this.current.coverage > 0 && this.current.density > 0;
-      stopWind = trackWind(scene, worldScale, rotation, () => this.current);
+      wind = trackWind(scene, worldScale, 1000 * GROUND_RADIUS, () => this.current);
+      const { rotation, shearAxis } = wind;
       if (this.temporal) {
         history = createCloudHistory(
           scene,
@@ -115,6 +115,8 @@ export class CloudPrimitive {
         u_weather: () => textures.weather,
         u_noise: () => textures.noise,
         u_wind: () => rotation,
+        u_shearAxis: () => shearAxis,
+        u_shadow: () => this.current.shadowStrength,
         u_enabled: enabled,
         u_coverage: () => this.current.coverage,
         u_density: () => this.current.density,
@@ -139,8 +141,7 @@ export class CloudPrimitive {
           uniforms: {
             ...common,
             u_cloud: march.name,
-            u_historyValid: history?.uniforms.u_historyValid ?? false,
-            u_shadow: () => this.current.shadowStrength
+            u_historyValid: history?.uniforms.u_historyValid ?? false
           }
         })
       );

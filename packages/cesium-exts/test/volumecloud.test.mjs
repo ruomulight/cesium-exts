@@ -1,8 +1,44 @@
+import { Cartesian3, Event, JulianDate, Matrix3 } from "cesium";
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CloudPrimitive } from "../dist/index.mjs";
 import { createWeatherMap } from "../src/volumecloud/weather/weatherMap.ts";
+import { trackWind } from "../src/volumecloud/weather/wind.ts";
+
+test("风切变跟随平流坐标系，暂停可调，倒放恢复原位置", () => {
+  const scene = { camera: { positionWC: Cartesian3.UNIT_X }, preRender: new Event() };
+  const settings = { windDirection: 90, windSpeed: 12 };
+  const radius = 6360000;
+  const wind = trackWind(scene, new Cartesian3(1, 1, 1), radius, () => settings);
+  const start = new JulianDate();
+  const later = JulianDate.addSeconds(start, 3600, new JulianDate());
+  const render = time => scene.preRender.raiseEvent(scene, time);
+  render(start);
+  // 赤道、本初子午线处的东向为 +Y，采样向西回溯。
+  const east = Cartesian3.cross(wind.shearAxis, Cartesian3.UNIT_X, new Cartesian3());
+  assert.ok(Cartesian3.equalsEpsilon(east, Cartesian3.UNIT_Y, 1e-12));
+  render(later);
+  const expected = Matrix3.fromRotationZ((-3600 * settings.windSpeed) / radius);
+  assert.ok(Matrix3.equalsEpsilon(wind.rotation, expected, 1e-12));
+
+  settings.windDirection = 0;
+  render(later);
+  const up = Matrix3.multiplyByVector(wind.rotation, Cartesian3.UNIT_X, new Cartesian3());
+  const north = Cartesian3.cross(wind.shearAxis, up, new Cartesian3());
+  assert.ok(Cartesian3.equalsEpsilon(north, Cartesian3.UNIT_Z, 1e-12));
+  assert.ok(Matrix3.equalsEpsilon(wind.rotation, expected, 1e-12));
+  settings.windDirection = 90;
+  render(start);
+  assert.ok(Matrix3.equalsEpsilon(wind.rotation, Matrix3.IDENTITY, 1e-12));
+
+  settings.windSpeed = 0;
+  render(later);
+  assert.ok(Cartesian3.equals(wind.shearAxis, Cartesian3.ZERO));
+  assert.ok(Matrix3.equalsEpsilon(wind.rotation, Matrix3.IDENTITY, 1e-12));
+  wind.destroy();
+  assert.equal(scene.preRender.numberOfListeners, 0);
+});
 
 test("云层参数接受边界值，拒绝无效高度、步数、分辨率和非有限数", () => {
   const clouds = new CloudPrimitive({

@@ -5,6 +5,8 @@ uniform highp sampler2D u_weather;
 uniform highp sampler3D u_noise;
 uniform vec3 u_worldToAtmosphere;
 uniform mat3 u_wind;
+uniform vec3 u_shearAxis;
+uniform float u_shadow;
 uniform bool u_enabled;
 uniform float u_coverage;
 uniform float u_density;
@@ -65,65 +67,99 @@ vec3 weatherAt(vec3 position) {
 
 const float EXTINCTION = 14.0;
 
-// 区域云量和含水量在数十公里尺度变化，一条短的光照射线共用同一组参数。
+// Skybolt 的云量调制。保留晴空、全阴两个端点，细节围绕天气图云量变化。
+float modulateCover(float cover, float detail) {
+  const float filterWidth = 0.74;
+  float a = mix(filterWidth, 1.0, detail);
+  return clamp((a - (1.0 - cover)) / filterWidth, 0.0, 1.0);
+}
+
+float globalCover(vec3 weather) {
+  return clamp(weather.r + 1.25 * (u_coverage - 0.5), 0.0, 1.0) *
+    smoothstep(0.0, 0.12, weather.r) * smoothstep(0.0, 0.16, u_coverage);
+}
+
+// 区域天气随地表位置变化。同一条短太阳射线复用一个垂直剖面。
 struct CloudLayer {
   float cover;
   float ceiling;
   float water;
-  float warp;
+  float cumulus;
+  vec3 shear;
 };
 
-CloudLayer cloudLayer(vec3 p, vec3 weather, float distanceKm) {
-  // 从低轨到全球视角逐渐以天气系统尺度的扰动替代无法分辨的小云团。
-  float farWeight = smoothstep(700.0, 4000.0, distanceKm);
+CloudLayer cloudLayer(vec3 p, vec3 weather, float footprint) {
+  vec3 up = normalize(p);
+  vec3 surface = GROUND * up;
+  float farWeight = smoothstep(4.0, 36.0, footprint);
   vec2 regional = vec2(0.0);
-  if (farWeight < 1.0) regional = (textureLod(u_noise, p / 183.0, 0.0).rg - 0.5) * (1.0 - farWeight);
-  if (distanceKm > 200.0) {
-    vec2 front = textureLod(u_noise, p / 820.0, 0.0).rg - 0.5;
-    vec3 drift = vec3(front, front.r - front.g);
-    vec2 wisps = textureLod(u_noise, p / 62.0 + drift, 0.0).rg - 0.5;
-    regional += front * farWeight + wisps * (0.8 * smoothstep(200.0, 680.0, distanceKm) * (1.0 - farWeight));
-  }
-  float cover = clamp(weather.r + 1.4 * (u_coverage - 0.5) + 0.52 * regional.r, 0.0, 1.0);
-  float ceiling = clamp(0.34 + 0.66 * weather.g + 0.39 * regional.g, 0.2, 1.0);
-  float water = (0.7 + 0.85 * weather.b) * smoothstep(0.0, 0.15, weather.r) * smoothstep(0.0, 0.16, u_coverage);
-  return CloudLayer(cover, ceiling, water, 2.1 * regional.r);
-}
-
-float layerDensity(vec3 p, float h, CloudLayer layer, float distanceKm, bool detailed) {
-  if (h <= 0.0 || h >= layer.ceiling || layer.cover <= 0.0 || layer.water <= 0.0) return 0.0;
-  float t = h / layer.ceiling;
-  // 层云较薄且顶面平缓，积云从平坦的云底向上逐渐收窄。
-  float profile = smoothstep(0.0, 0.19, t) *
-    (1.0 - smoothstep(mix(0.67, 0.05, layer.ceiling), 1.0, t));
-  float average = 0.078 * smoothstep(0.4, 1.0, layer.cover);
-  if (distanceKm >= 780.0) return average * profile * layer.water;
-
-  vec3 q = p + (0.65 * h + layer.warp) * vec3(0.7, 0.3, -0.4);
-  vec2 base = textureLod(u_noise, q / 25.0, 0.0).rg;
-  q += (base.g - 0.5) * vec3(0.85, -0.65, 0.52);
-  vec2 billows = textureLod(u_noise, q / 5.8, 0.0).rg;
-  float shape = 0.62 * base.r + 0.23 * billows.r + 0.15 * billows.g;
-  float field = shape - (0.9 - 0.81 * layer.cover) - 0.43 * (1.0 - profile);
-  // 在轮廓附近用更小尺度的 Worley 噪声塑造云瓣，按采样足迹逐级淡出。
-  if (detailed && distanceKm < 95.0 && field > -0.14 && field < 0.32) {
-    q += (billows.g - 0.5) * vec3(-0.32, 0.47, 0.23);
-    float detail = textureLod(u_noise, q / 2.1, 0.0).g - 0.47;
-    if (distanceKm < 36.0) {
-      detail += 0.52 * (textureLod(u_noise, q / 0.61, 0.0).g - 0.47) * (1.0 - smoothstep(9.0, 36.0, distanceKm));
-      if (distanceKm < 11.0) {
-        detail += 0.28 * (textureLod(u_noise, q / 0.18, 0.0).g - 0.47) * (1.0 - smoothstep(3.0, 11.0, distanceKm));
-      }
+  vec2 front = vec2(0.0);
+  if (footprint > 0.25) front = textureLod(u_noise, surface / 810.0, 0.0).rg - 0.48;
+  if (farWeight < 1.0) {
+    regional = textureLod(u_noise, surface / 183.0, 0.0).rg;
+    if (footprint > 0.25) {
+      vec3 flow = vec3(front, front.x - front.y);
+      vec2 wisps = textureLod(u_noise, surface / 67.0 + flow, 0.0).rg - 0.48;
+      regional += (wisps + front * 0.35) * smoothstep(0.25, 1.6, footprint);
     }
-    float edge = smoothstep(-0.14, 0.02, field);
-    field += clamp(detail * 0.37, -0.14, 0.14) * edge * (1.0 - smoothstep(30.0, 95.0, distanceKm));
   }
-  float density = smoothstep(0.0, 0.17, field);
-  return profile * layer.water * mix(density, average, smoothstep(140.0, 780.0, distanceKm));
+  if (farWeight > 0.0) {
+    // 在全球视角保留被大尺度流场拉长的云丝，避免放大规则噪声的网格。
+    vec2 drift = textureLod(u_noise, surface / 3600.0, 0.0).rg - 0.48;
+    vec3 offset = vec3(drift, drift.x - drift.y);
+    vec2 bands = textureLod(u_noise, surface / 1040.0 + offset, 0.0).rg;
+    regional = mix(regional, bands + 0.36 * front, farWeight);
+  }
+  float cover = modulateCover(globalCover(weather), clamp(0.5 + 1.5 * (regional.r - 0.48), 0.0, 1.0));
+  float cumulus = smoothstep(0.10, 0.92, weather.g + 0.42 * (regional.g - 0.47));
+  float ceiling = mix(0.28, 1.0, cumulus);
+  float water = (0.58 + 0.98 * weather.b) * smoothstep(0.0, 0.20, cover);
+  // 在随风旋转的坐标系中反向追踪。高处比云底偏移更多，且偏移在球面切平面内。
+  vec3 shear = cross(u_shearAxis, up) * min(2.0, 0.32 * (u_top - u_bottom));
+  return CloudLayer(cover, ceiling, water, cumulus, shear);
 }
 
-float cloudDensity(vec3 p, vec3 weather, float distanceKm, bool detailed) {
+// 负值为空区，零值是轮廓外的细步带。仅正值参与消光和投影。
+float layerDensity(vec3 p, float h, CloudLayer layer, float footprint, bool detailed) {
+  if (h < -0.04 || h > layer.ceiling + 0.04 || layer.cover <= 0.0) return -1.0;
+  if (h <= 0.0 || h >= layer.ceiling) return 0.0;
+  float t = h / layer.ceiling;
+  // Remote Sens. 16, 1622 式 (1) 的上下指数屏障。平底、渐窄的积云顶和较平的层云顶。
+  float barrier = 0.66 * (exp(-24.0 * t) + exp((t - 1.0) * mix(15.0, 5.2, layer.cumulus)));
+  float profile = 4.0 * t * (1.0 - t);
+  float envelope = profile * layer.water;
+  float averaged = smoothstep(0.35, 1.85, footprint);
+  float mean = 0.061 * smoothstep(0.36, 1.0, layer.cover) * max(0.0, 1.0 - 2.0 * barrier);
+  if (averaged >= 1.0) return mean * envelope;
+
+  vec3 q = p - h * layer.shear;
+  vec2 base = textureLod(u_noise, q / 23.0, 0.0).rg;
+  q += (base.g - 0.47) * vec3(0.85, -0.65, 0.52);
+  vec2 billows = textureLod(u_noise, q / 5.8, 0.0).rg;
+  float shape = 0.63 * base.r + 0.22 * billows.r + 0.15 * billows.g;
+  float field = shape + 0.69 * layer.cover - 0.74 - barrier - 0.14 * layer.cumulus * t * t;
+  if (field < -0.08 && averaged == 0.0) return -1.0;
+
+  // 只向内侵蚀，保证高频轮廓位于基础等值面内。光照和远景使用平均侵蚀量。
+  float erosion = 0.53;
+  if (detailed && footprint < 0.28 && field > 0.0 && field < 0.35) {
+    q += (billows.g - 0.47) * vec3(-0.32, 0.47, 0.23);
+    float detail = textureLod(u_noise, q / 2.1, 0.0).g;
+    if (footprint < 0.10) {
+      float fine = textureLod(u_noise, q / 0.61, 0.0).g;
+      if (footprint < 0.03) {
+        fine = mix(fine, textureLod(u_noise, q / 0.18, 0.0).g, 0.34 * (1.0 - smoothstep(0.008, 0.03, footprint)));
+      }
+      detail = mix(detail, fine, 0.42 * (1.0 - smoothstep(0.025, 0.10, footprint)));
+    }
+    erosion = mix(1.0 - smoothstep(0.18, 0.78, detail), erosion, smoothstep(0.08, 0.28, footprint));
+  }
+  float density = smoothstep(0.0, 0.15, field - 0.19 * erosion);
+  return envelope * mix(density, mean, averaged);
+}
+
+float cloudDensity(vec3 p, vec3 weather, float footprint) {
   float h = (length(p) - GROUND - u_bottom) / (u_top - u_bottom);
-  return layerDensity(p, h, cloudLayer(p, weather, distanceKm), distanceKm, detailed);
+  return max(0.0, layerDensity(p, h, cloudLayer(p, weather, footprint), footprint, false));
 }
 `;

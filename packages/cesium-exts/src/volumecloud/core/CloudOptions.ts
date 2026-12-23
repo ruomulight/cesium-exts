@@ -12,11 +12,11 @@ export interface CloudSettings {
   baseHeight: number;
   /** 云顶高度（米），默认 5200。 */
   topHeight: number;
-  /** 初始相机下方的风速（米/秒），默认 12，使用 Cesium 模拟时间。 */
+  /** 初始相机下方的风速（米/秒），同时影响云顶剪切，默认 12，使用 Cesium 模拟时间。 */
   windSpeed: number;
   /** 风吹向的方位角，正北 0°，正东 90°。 */
   windDirection: number;
-  /** 地面云影强度，0 到 1，默认 0.42。 */
+  /** 地面云影和云下大气遮蔽强度，0 到 1，默认 0.42。 */
   shadowStrength: number;
   /** 单段云壳的最大步数，整数 8 到 128，默认 64。 */
   maxSteps: number;
