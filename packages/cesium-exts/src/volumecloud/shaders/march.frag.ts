@@ -19,15 +19,28 @@ vec4 temporalCloud(vec4 current, vec3 direction, float distanceKm) {
   if (clip.w <= 0.0 || any(greaterThanEqual(abs(clip.xy), vec2(clip.w)))) return current;
   vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
   uv -= depthCenter(v_textureCoordinates) - v_textureCoordinates;
-  vec4 old = textureLod(u_history, uv, 0.0);
-  // 削弱大视差、遮挡变化及亮度突变处的历史，避免快速穿云时出现拖影。
   float motion = length(u_cameraOffset) / max(0.05, distanceKm);
-  float pixels = length((uv - v_textureCoordinates) * vec2(textureSize(u_history, 0)));
+  vec2 size = vec2(textureSize(u_history, 0));
+  float pixels = length((uv - v_textureCoordinates) * size);
+  // 空射线只有云壳入口距离，仅在亚像素运动时补偿漏采。薄云边缘逐渐恢复历史权重。
+  float edgeRejection = 0.0;
+  if (current.a < 0.1) {
+    // 单独估算平移视差，以免转动抵消屏幕位移。
+    float parallax = motion * 0.5 * czm_projection[1][1] * size.y;
+    float displacement = max(pixels, parallax);
+    edgeRejection = (1.0 - smoothstep(0.0, 0.1, current.a)) * smoothstep(0.1, 1.0, displacement);
+    if (edgeRejection >= 1.0) return current;
+  }
+
+  // 逆光时相近的不透明度也可能对应明暗不同的云面。统一衰减预乘颜色和不透明度，避免偏色。
+  vec4 old = textureLod(u_history, uv, 0.0);
+  const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+  float y = dot(current.rgb, luma);
+  float oldY = dot(old.rgb, luma);
+  float contrast = abs(y - oldY) / (0.05 + max(y, oldY));
+  float mismatch = max(smoothstep(0.12, 0.48, abs(current.a - old.a)), smoothstep(0.25, 0.8, contrast));
   float moving = max(smoothstep(0.0003, 0.015, motion), smoothstep(0.1, 2.0, pixels));
-  float confidence = (1.0 - smoothstep(0.01, 0.12, motion)) *
-    (1.0 - moving * smoothstep(0.12, 0.48, abs(current.a - old.a)));
-  vec3 limit = 0.15 + current.rgb * 0.5;
-  old.rgb = mix(old.rgb, clamp(old.rgb, current.rgb - limit, current.rgb + limit), moving);
+  float confidence = (1.0 - smoothstep(0.01, 0.12, motion)) * (1.0 - max(edgeRejection, moving * mismatch));
   return mix(current, old, mix(0.88, 0.62, moving) * confidence);
 }
 #endif
@@ -221,7 +234,6 @@ void main() {
   }
   float opacity = 1.0 - accum.throughput;
   if (opacity < 0.0001) {
-    // 薄云可能被当前抖动序列漏采，保留上一帧的贡献并逐帧衰减。
     #ifdef CLOUD_HISTORY
     float entry = inner.x <= start ? max(start, inner.y) : start;
     out_FragColor = temporalCloud(vec4(0.0), view.direction, max(0.05, entry));
