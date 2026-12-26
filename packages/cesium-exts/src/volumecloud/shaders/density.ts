@@ -66,6 +66,8 @@ vec3 weatherAt(vec3 position) {
 }
 
 const float EXTINCTION = 14.0;
+// 视线积分与最终合成共用同一透射率下限。
+const float MIN_TRANSMITTANCE = 0.01;
 
 // Skybolt 的云量调制。保留晴空、全阴两个端点，细节围绕天气图云量变化。
 float modulateCover(float cover, float detail) {

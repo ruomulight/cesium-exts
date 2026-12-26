@@ -99,8 +99,15 @@ void main() {
   if (max(cameraRadius, radius) > GROUND + u_bottom) {
     cloud = reconstructCloud(v_textureCoordinates, depth, view.end);
   }
+  // 在时域累积和上采样之后消除早停残留，避免高亮日盘透过厚云。
+  // 在阈值附近平滑过渡，同步调整预乘颜色，保持云本身的亮度。
+  float transmission = 1.0 - cloud.a;
+  if (transmission < 3.0 * MIN_TRANSMITTANCE) {
+    transmission *= smoothstep(MIN_TRANSMITTANCE, 3.0 * MIN_TRANSMITTANCE, transmission);
+    cloud.rgb *= (1.0 - transmission) / cloud.a;
+  }
   float shadow = 1.0;
-  if (u_shadow > 0.0 && radius < GROUND + u_top && cloud.a < 0.995) shadow = groundShadow(view, point, radius);
-  out_FragColor = vec4(cloud.rgb + (1.0 - cloud.a) * shadow * scene.rgb, scene.a);
+  if (u_shadow > 0.0 && radius < GROUND + u_top && transmission > 0.0) shadow = groundShadow(view, point, radius);
+  out_FragColor = vec4(cloud.rgb + transmission * shadow * scene.rgb, scene.a);
 }
 `;

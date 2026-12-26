@@ -115,7 +115,7 @@ struct CloudIntegral {
 };
 
 void marchSegment(CloudRay view, float start, float end, float jitter, vec3 phases, inout CloudIntegral accum) {
-  if (end <= start || accum.throughput < 0.01) return;
+  if (end <= start || accum.throughput < MIN_TRANSMITTANCE) return;
   if (accum.front.opacity > 0.0) accum.split = start;
   float budget = mix(u_maxSteps, min(u_maxSteps, 24.0), smoothstep(10.0, 160.0, start));
   budget = mix(budget, 6.0, smoothstep(180.0, 1100.0, start));
@@ -146,7 +146,7 @@ void marchSegment(CloudRay view, float start, float end, float jitter, vec3 phas
   float reuse = min(mix(0.055, 0.165, jitter), 0.04 * (u_top - u_bottom));
   vec3 light = vec3(0.0);
   for (int i = 0; i < 128; ++i) {
-    if (index >= count || accum.throughput < 0.01) break;
+    if (index >= count || accum.throughput < MIN_TRANSMITTANCE) break;
     index += stride;
     float t = min(1.0, index / count);
     float t3 = t*t*t;
@@ -202,9 +202,14 @@ void main() {
   #endif
   float cosine = clamp(dot(view.direction, view.sun), -1.0, 1.0);
   float phase = mix(phaseHG(cosine, -0.23), phaseHG(cosine, 0.72), 0.74);
+  // 柔化逆光方向的散射峰，避免薄云的亮部在色调映射后失去层次。
+  float peak = max(phase - 1.0, 0.0);
+  phase = min(phase, 1.0) + peak / (1.0 + 0.32 * peak);
   // phaseHG 以各向同性为 1，4π 归一化已并入光照强度。
   const vec3 orders = vec3(1.0, 0.5, 0.25);
   vec3 phases = orders * mix(vec3(1.0), vec3(phase), orders);
+  // 仅给单次散射保留窄的前向峰。薄云有柔和的日辉，光路变厚后随消光衰减。
+  phases.x += 3.2 * exp(-650.0 * (1.0 - cosine));
   CloudSlice emptySlice = CloudSlice(vec3(0.0), 0.0, 0.0);
   CloudIntegral accum = CloudIntegral(emptySlice, emptySlice, 0.0, 1.0);
   // 外壳区间扣除内壳。掠地平线时可同时看到近侧和远侧云层。
