@@ -154,6 +154,9 @@ void marchSegment(CloudRay view, float start, float end, float jitter, vec3 phas
   float pixelAngle = 2.0 / (czm_projection[1][1] * czm_viewport.w);
   float index = 0.0;
   float stride = 1.0;
+  // 空区只合并完整的采样区间。小数步的偏移会累积到后续云体，在云底形成横纹。
+  // 用与 4 互质的倍数打散跳步阈值，保留 2×2 像素内的四个分层样本。
+  float skipThreshold = mix(0.07, 0.14, fract(7.0 * jitter));
   float lightEnd = -1.0;
   // 抖动复用距离，避免步长跨过固定阈值时整行像素同时改变采样频率。
   float reuse = min(mix(0.055, 0.165, jitter), 0.04 * (u_top - u_bottom));
@@ -192,7 +195,7 @@ void marchSegment(CloudRay view, float start, float end, float jitter, vec3 phas
       lightEnd = -1.0;
     }
     // 只在等值面边界带以外合并两步，抑制穿过薄云轮廓时的漏采。
-    stride = density < 0.0 ? 2.0 - smoothstep(0.07, 0.14, stepKm / stride) : 1.0;
+    stride = density < 0.0 && stepKm < stride * skipThreshold ? 2.0 : 1.0;
     previous = next;
   }
 }
@@ -207,11 +210,14 @@ void main() {
   if (end <= start) return;
   vec2 inner = sphereInterval(view.origin, view.direction, GROUND + u_bottom);
   if (inner.x <= start && inner.y >= end) return;
-  float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+  // 每组 2×2 像素共用随机起点，组内错开四分之一步。单帧也要覆盖整个区间，
+  // 否则掠射时相邻射线会反复漏掉步长两端的薄云。
+  vec2 pixel = floor(gl_FragCoord.xy);
+  vec3 seed = fract(floor(pixel * 0.5).xyx * vec3(0.1031, 0.1030, 0.0973));
+  seed += dot(seed, seed.yzx + 33.33);
+  float jitter = fract((seed.x + seed.y) * seed.z + dot(mod(pixel, 2.0), vec2(0.5, 0.25)));
   #ifdef CLOUD_HISTORY
-  jitter = u_historyValid ? fract(jitter + u_frameJitter) : mix(0.5, jitter, 0.45);
-  #else
-  jitter = mix(0.5, jitter, 0.45);
+  if (u_historyValid) jitter = fract(jitter + u_frameJitter);
   #endif
   float cosine = clamp(dot(view.direction, view.sun), -1.0, 1.0);
   float phase = mix(phaseHG(cosine, -0.23), phaseHG(cosine, 0.72), 0.74);
