@@ -83,7 +83,13 @@ export class CloudPrimitive {
   }
 
   /** @internal 由 Hillaire 渲染器挂载并接管返回的后处理阶段。 */
-  attach(scene: Scene, media: Record<string, () => unknown>, worldScale: Cartesian3, datatype: PixelDatatype) {
+  attach(
+    scene: Scene,
+    media: Record<string, () => unknown>,
+    worldScale: Cartesian3,
+    datatype: PixelDatatype,
+    orbitWeight: () => number = () => 0
+  ) {
     if (this.scene) throw new Error("This CloudPrimitive is already attached");
     const textures = createCloudTextures(getSceneContext(scene), this.seed, this.weatherMap);
     const passes: PostProcessStage[] = [];
@@ -97,6 +103,7 @@ export class CloudPrimitive {
     };
     try {
       const enabled = () => this.show && this.current.coverage > 0 && this.current.density > 0;
+      const marchEnabled = () => enabled() && orbitWeight() < 1;
       wind = trackWind(scene, worldScale, 1000 * GROUND_RADIUS, () => this.current);
       const { rotation, shearAxis } = wind;
       if (this.temporal) {
@@ -106,7 +113,7 @@ export class CloudPrimitive {
           worldScale,
           rotation,
           datatype,
-          () => (enabled() ? this.current : undefined),
+          () => (marchEnabled() ? this.current : undefined),
           textures.weather
         );
       }
@@ -117,7 +124,6 @@ export class CloudPrimitive {
         u_wind: () => rotation,
         u_shearAxis: () => shearAxis,
         u_shadow: () => this.current.shadowStrength,
-        u_enabled: enabled,
         u_coverage: () => this.current.coverage,
         u_density: () => this.current.density,
         u_bottom: () => this.current.baseHeight * 0.001,
@@ -130,7 +136,13 @@ export class CloudPrimitive {
         clearColor: Color.TRANSPARENT,
         pixelDatatype: datatype,
         textureScale: this.resolutionScale,
-        uniforms: { ...media, ...common, ...history?.uniforms, u_maxSteps: () => this.current.maxSteps }
+        uniforms: {
+          ...media,
+          ...common,
+          ...history?.uniforms,
+          u_enabled: marchEnabled,
+          u_maxSteps: () => this.current.maxSteps
+        }
       });
       passes.push(march);
       passes.push(
@@ -140,6 +152,9 @@ export class CloudPrimitive {
           pixelDatatype: datatype,
           uniforms: {
             ...common,
+            u_enabled: enabled,
+            u_transmittance: media.u_transmittance,
+            u_orbitWeight: orbitWeight,
             u_cloud: march.name,
             u_historyValid: history?.uniforms.u_historyValid ?? false
           }

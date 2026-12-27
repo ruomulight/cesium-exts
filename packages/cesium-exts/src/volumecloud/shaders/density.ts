@@ -58,11 +58,15 @@ float weatherSpan(vec3 midpoint, float span) {
   return (span / PI) * max(0.5 * size.x / max(0.001, length(midpoint.xy)), size.y / GROUND);
 }
 
-vec3 weatherAt(vec3 position) {
+vec3 weatherAt(vec3 position, float lod) {
   float horizontal = length(position.xy);
   float longitude = horizontal > 1e-5 ? atan(position.y, position.x) : 0.0;
   vec2 uv = vec2(0.5 * longitude, atan(position.z, horizontal)) / PI + 0.5;
-  return textureLod(u_weather, uv, 0.0).rgb;
+  return textureLod(u_weather, uv, lod).rgb;
+}
+
+vec3 weatherAt(vec3 position) {
+  return weatherAt(position, 0.0);
 }
 
 const float EXTINCTION = 14.0;

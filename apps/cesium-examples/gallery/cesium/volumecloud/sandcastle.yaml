@@ -1,5 +1,5 @@
 title: Volumetric Clouds
-description: 在 Hillaire 大气中观察全球体积云，从地面飞越云层，切换到日落与轨道视角。调节云量、云层高度、风速、风向与地面云影，对比不同采样步数的效果。
+description: 在 Hillaire 大气中穿越体积云，切换到「全球云图」观察 NASA 卫星云图中的太平洋气旋和锋面。调节云量、云层高度、风速、风向与地面云影。
 labels:
   - Atmosphere
   - Clouds

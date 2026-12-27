@@ -144,6 +144,12 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
       const mean = moon && moon.albedoMean > 0 ? moon.albedoMean : 1;
       const radiance = options.radianceScale ?? (1546 * (radius / 0.014) ** 2) / mean;
       const datatype = resolvePostHdrDatatype(scene);
+      // 200–600 km 内从体积积分过渡到云柱估算，同步调整曝光和大气积分预算。
+      const orbitWeight = () => {
+        if (!parameters.clouds) return 0;
+        const t = Math.min(1, Math.max(0, (scene.camera.positionCartographic.height - 200000) / 400000));
+        return t * t * (3 - 2 * t);
+      };
       // 视域 LUT 仅在 HDR 颜色缓冲下启用；LDR 回退为着色器直接积分。
       viewCache = createHillaireViewCache(
         scene,
@@ -162,6 +168,7 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
           uniforms: {
             ...media,
             ...viewCache.uniforms,
+            u_orbitWeight: orbitWeight,
             u_starBrightness: lighting.skyBox && scene.skyBox ? lighting.starBrightness : -1,
             u_drawSun: lighting.sun,
             u_drawMoon: lighting.moon,
@@ -188,7 +195,8 @@ export const hillairePostProcessRenderer: AtmosphereRenderer<Scene, HillaireReso
           scene,
           { ...media, u_aerialView, u_aerialWeight },
           worldToAtmosphere,
-          datatype
+          datatype,
+          orbitWeight
         );
         releaseClouds = clouds.destroy;
         passes.push(clouds.stage);

@@ -325,6 +325,7 @@ declare module "cesium" {
    * ```
    */
   export class Texture {
+    generateMipmap(): void;
     /**
      * 判断纹理是否已销毁。
      *

@@ -35,9 +35,30 @@ const defaults = {
   maxSteps: 64
 };
 const weather = { ...defaults };
-const clouds = new CloudPrimitive({ ...weather, resolutionScale: 0.5 });
 
-// 东经 120°，高度单位为米，时间为 UTC+8。云内视角跟随当前云层高度。
+// NASA Blue Marble 云图（Reto Stöckli / Robert Simmon, NASA GSFC）。
+// 灰度作为云量，同时用亮度近似云型和含水量。天气纹理的第一行对应南极。
+async function loadWeatherMap() {
+  const image = new Image();
+  image.src = new URL("./cloud_combined_2048.jpg", window.location.origin).href;
+  await image.decode();
+  const { naturalWidth: width, naturalHeight: height } = image;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  context.setTransform(1, 0, 0, -1, 0, height);
+  context.drawImage(image, 0, 0);
+  const { data } = context.getImageData(0, 0, width, height);
+  return { width, height, pixels: new Uint8Array(data.buffer) };
+}
+
+const weatherMap = await loadWeatherMap().catch(error => {
+  console.warn("卫星云图读取失败，改用程序化天气", error);
+});
+const clouds = new CloudPrimitive({ ...weather, resolutionScale: 0.5, weatherMap });
+
+// 默认在东经 120°，高度单位为米，时间为 UTC+8。全球云图朝向西北太平洋。
 const views = {
   正午云海: { hour: 12, height: () => weather.topHeight + 1800, heading: 320, pitch: -15 },
   地面仰望: { hour: 10, height: () => 50, heading: 80, pitch: 18 },
@@ -49,6 +70,7 @@ const views = {
   },
   逆光日落: { hour: 18, height: () => weather.topHeight + 200, heading: 272, pitch: -6 },
   近地轨道: { hour: 16.5, height: () => 650000, heading: 271, pitch: -27 },
+  全球云图: { hour: 9.7, longitude: 155, latitude: 26, height: () => 16300000, heading: 0, pitch: -90 },
   全球昼夜: { hour: 16, height: () => 18000000, heading: 0, pitch: -90 }
 };
 const controls = { view: "逆光日落", hour: 18, show: true, play: true, speed: 1 };
@@ -69,7 +91,7 @@ function setView() {
   setHour();
   camera.cancelFlight();
   camera.setView({
-    destination: Cesium.Cartesian3.fromDegrees(120, 0, view.height()),
+    destination: Cesium.Cartesian3.fromDegrees(view.longitude ?? 120, view.latitude ?? 0, view.height()),
     orientation: { heading: Cesium.Math.toRadians(view.heading), pitch: Cesium.Math.toRadians(view.pitch), roll: 0 }
   });
 }

@@ -5,6 +5,57 @@ export const cloudCompositeShader = `${shared}
 uniform highp sampler2D colorTexture;
 uniform highp sampler2D u_cloud;
 uniform bool u_historyValid;
+uniform float u_orbitWeight;
+
+// 整球视角下，沿可见云壳的厚度估算光学厚度。直接在全分辨率合成，
+// 让小于一个步进像素的锋面和碎云也能保留。
+vec4 orbitalCloud(CloudRay view) {
+  vec2 outer = sphereInterval(view.origin, view.direction, GROUND + u_top);
+  float entry = outer.x;
+  float exitKm = min(view.end, -dot(view.origin, view.direction));
+  if (outer.y <= entry || exitKm <= entry) return vec4(0.0);
+  vec2 inner = sphereInterval(view.origin, view.direction, GROUND + u_bottom);
+  if (inner.y > inner.x) exitKm = min(exitKm, inner.x);
+  float span = max(0.0, exitKm - entry);
+  float distanceKm = entry + 0.5 * span;
+  vec3 point = view.origin + view.direction * distanceKm;
+  float radius = length(point);
+  vec3 up = point / radius;
+  float facing = max(0.0, -dot(up, view.direction));
+  float pixelKm = 2.0 * distanceKm / (czm_projection[1][1] * czm_viewport.w);
+  vec3 p = u_wind * point;
+  float footprint = pixelKm * inversesqrt(max(0.05, facing));
+  float lod = log2(max(1.0, weatherSpan(p, footprint)));
+  vec3 weather = weatherAt(p, lod);
+  float cover = globalCover(weather);
+  if (cover <= 0.0) return vec4(0.0);
+
+  // 在同一球面风场上补充小于天气纹素的结构，远处逐渐滤去。
+  vec2 flow = textureLod(u_noise, p / 960.0, 0.0).rg - 0.48;
+  vec3 displaced = p + vec3(flow, flow.x - flow.y) * 70.0;
+  vec2 detail = textureLod(u_noise, displaced / 270.0, 0.0).rg - 0.48;
+  float variation = (flow.x + detail.x + 0.5 * detail.y) * (1.0 - smoothstep(18.0, 70.0, footprint));
+  if (footprint < 13.0) {
+    vec2 fine = textureLod(u_noise, p / 57.0 + flow.xyx * 0.25, 0.0).rg - 0.48;
+    variation += (fine.r + fine.g) * (1.0 - smoothstep(2.0, 13.0, footprint));
+  }
+  if (footprint < 3.5) {
+    vec2 small = textureLod(u_noise, p / 15.0 + detail.yxy * 0.2, 0.0).rg - 0.48;
+    variation += (small.r + small.g) * (1.0 - smoothstep(0.5, 3.5, footprint));
+  }
+  float strength = mix(1.4, 0.45, smoothstep(3.0, 17.0, footprint));
+  cover = clamp(cover + variation * cover * (1.0 - cover) * strength, 0.0, 1.0);
+
+  // 掠射时限制等效光程，向地平线逐渐隐入大气。太阳和视线各查一次透射率表。
+  float opticalDepth = u_density * min(span, 3.0 * (u_top - u_bottom)) * cover * cover * (0.08 + 0.54 * weather.b);
+  float opacity = (1.0 - exp(-opticalDepth)) * smoothstep(0.0, 0.34, facing);
+  float cosine = dot(up, view.sun);
+  vec3 direct = sunTransmittance(radius, cosine) * boundaryTransmittance(radius, facing);
+  float day = smoothstep(-0.1, 0.28, cosine);
+  vec3 diffuse = day * vec3(0.09, 0.13, 0.22);
+  vec3 light = diffuse + direct * (0.04 + max(0.0, cosine)) * (0.17 + 3.35 * cover * cover * cover);
+  return vec4(opacity * light, opacity);
+}
 
 vec4 reconstructCloud(vec2 uv, float center, float distanceKm) {
   ivec2 size = textureSize(u_cloud, 0);
@@ -97,7 +148,8 @@ void main() {
   // 两端都在云底以下时，整段视线都在内球内，只需处理投影。
   vec4 cloud = vec4(0.0);
   if (max(cameraRadius, radius) > GROUND + u_bottom) {
-    cloud = reconstructCloud(v_textureCoordinates, depth, view.end);
+    if (u_orbitWeight < 1.0) cloud = reconstructCloud(v_textureCoordinates, depth, view.end);
+    if (u_orbitWeight > 0.0) cloud = mix(cloud, orbitalCloud(view), u_orbitWeight);
   }
   // 在时域累积和上采样之后消除早停残留，避免高亮日盘透过厚云。
   // 在阈值附近平滑过渡，同步调整预乘颜色，保持云本身的亮度。

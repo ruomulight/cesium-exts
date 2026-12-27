@@ -116,6 +116,7 @@ uniform highp sampler2D colorTexture;
 uniform highp sampler2D depthTexture;
 uniform highp sampler2D u_skyView;
 uniform float u_skyWeight;
+uniform float u_orbitWeight;
 uniform float u_starBrightness;
 uniform bool u_drawSun;
 uniform bool u_drawMoon;
@@ -178,7 +179,8 @@ void main() {
   }
   if (weight < 1.0) {
     vec3 directTrans;
-    vec3 directLight = integrate(origin, ray, sun, start, end, 40.0, directTrans);
+    float samples = mix(40.0, 12.0, u_orbitWeight);
+    vec3 directLight = integrate(origin, ray, sun, start, end, samples, directTrans);
     radiance = mix(directLight, radiance, weight);
     transmittance = mix(directTrans, transmittance, weight);
   }
@@ -202,7 +204,12 @@ void main() {
       moonGlow = lunarGlow(origin, ray, sun, angle, start, end);
     }
   }
-  // Lunar scattering is already exposure-scaled, independent of the solar sky gain.
-  out_FragColor = vec4(background * transmittance + 13.0 * radiance + 0.25 * moonGlow, 1.0);
+  // 整球入镜时压低日照地表和空气散射的曝光，日月、星空保持独立亮度。
+  if (u_orbitWeight > 0.0 && hitsGround && depthEnd >= start) {
+    float daylight = max(0.0, dot(normalize(origin + ray * surface.x), sun));
+    background *= mix(1.0, 0.08 + 0.18 * daylight, u_orbitWeight);
+  }
+  float airGain = mix(13.0, 1.35, u_orbitWeight);
+  out_FragColor = vec4(background * transmittance + airGain * radiance + 0.25 * moonGlow, 1.0);
 }
 `;
