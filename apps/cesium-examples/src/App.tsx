@@ -3,20 +3,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 
 import type { ConsoleMessage, ConsoleMessageType } from "@/components/ConsoleMirror/ConsoleMirror";
-import type { GalleryCategory, GalleryItem } from "@/types/sandcastle";
+import type { ActiveView, GalleryCategory, GalleryItem } from "@/types/sandcastle";
 
+import { AppSidebar } from "@/components/app-sidebar";
 import Bucket from "@/components/Bucket/Bucket";
 import ConsoleMirror from "@/components/ConsoleMirror/ConsoleMirror";
 import Gallery from "@/components/Gallery/Gallery";
 import { Icon } from "@/components/icon";
-import { ModeToggle } from "@/components/mode-toggle";
 import SandcastleEditor, { type SandcastleEditorHandle } from "@/components/SandcastleEditor/SandcastleEditor";
 import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCodeState } from "@/hooks/useCodeState";
 import { useUrlSharing } from "@/hooks/useUrlSharing";
-import { getGalleryItems } from "@/util/gallery";
 
 /** 主视图顶栏展示的库版本。 */
 const LIBRARY_VERSIONS = [
@@ -24,47 +23,7 @@ const LIBRARY_VERSIONS = [
   { label: "Cesium", version: cesiumVersion() }
 ] as const;
 
-type ActiveView = "editor" | GalleryCategory;
 const MAX_CONSOLE_MESSAGES = 1000;
-
-function Sidebar({ activeView, onViewChange }: { activeView: ActiveView; onViewChange: (view: ActiveView) => void }) {
-  return (
-    <div className="flex w-12 h-full flex-col justify-between py-4 border-r bg-background">
-      <div className="flex flex-col items-center gap-4">
-        <Button
-          variant={activeView === "cesium" ? "secondary" : "ghost"}
-          size="icon"
-          title="cesium示例"
-          onClick={() => onViewChange("cesium")}
-        >
-          <Icon icon="simple-icons:cesium" className="text-xl" />
-        </Button>
-        <Button
-          variant={activeView === "openlayers" ? "secondary" : "ghost"}
-          size="icon"
-          title="OpenLayers示例"
-          onClick={() => onViewChange("openlayers")}
-        >
-          <Icon icon="logos:openlayers" className="text-xl" />
-        </Button>
-        <Button
-          variant={activeView === "editor" ? "secondary" : "ghost"}
-          size="icon"
-          title="编辑器"
-          onClick={() => onViewChange("editor")}
-        >
-          <Icon icon="mdi:application-braces-outline" className="text-xl" />
-        </Button>
-      </div>
-      <div className="flex flex-col items-center gap-4">
-        <ModeToggle />
-        <Button variant="ghost" size="icon" className="h-10 w-10" title="设置">
-          <Icon icon="mdi:settings-outline" className="text-xl" />
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 function VersionBar() {
   return (
@@ -87,92 +46,38 @@ function VersionBar() {
 }
 
 function App() {
-  // --- URL 分享（必须在 activeView 之前调用，以便派生初始视图） ---
-  const { galleryId, initialData, setGalleryId, clearGalleryId, buildShareUrl, copyShareLink } = useUrlSharing();
-
-  // `?id=` 对应的示例优先于 hash。地址栏写着某个示例时，右侧预览就跑它，而不是默认地球。
-  const [startupPreview] = useState(() => {
-    if (!galleryId) return initialData;
-    const example = getGalleryItems().find(item => item.name === galleryId);
-    return example ? { code: example.code, html: example.html } : initialData;
-  });
-
-  // 编辑器草稿态（code/html）与已提交态（committedCode/committedHtml/runNumber）
-  // 将 URL 分享数据或 `?id=` 示例作为初始值传入，使打开链接时预览与地址栏一致
-  const [codeState, dispatch] = useCodeState(startupPreview);
-
-  // 地址栏上的 id 必须能对上画廊。对不上就去掉，避免刷新后仍显示一个不存在的示例名。
-  useEffect(() => {
-    if (!galleryId) return;
-    const example = getGalleryItems().find(item => item.name === galleryId);
-    if (!example) {
-      clearGalleryId();
-      return;
-    }
-    if (window.location.hash.length <= 1) return;
-    const url = new URL(window.location.href);
-    url.hash = "";
-    window.history.replaceState(null, "", url.toString());
-  }, [clearGalleryId, galleryId]);
-  // 编辑器实例引用，用于触发 undo / redo 等命令式操作
+  const [{ category, draft, committed, runNumber, highlightedLine }, dispatch] = useCodeState();
+  const copyShareLink = useUrlSharing(category, committed);
   const editorRef = useRef<SandcastleEditorHandle>(null);
 
-  // 从示例链接恢复对应画廊，旧版 Cesium 链接仍保持兼容。
-  const [activeView, setActiveView] = useState<ActiveView>(() =>
-    galleryId
-      ? (getGalleryItems().find(item => item.name === galleryId)?.category ?? "cesium")
-      : initialData
-        ? "cesium"
-        : "editor"
-  );
-  // 编辑器 Tab 切换：javascript / html
+  // 浏览画廊不会切换当前预览，选中示例后才加载对应引擎。
+  const [activeView, setActiveView] = useState<ActiveView>(committed.galleryId ? category : "editor");
   const [activeTab, setActiveTab] = useState("javascript");
+  const draftField = activeTab === "javascript" ? "code" : "html";
   const [shareToast, setShareToast] = useState(false);
 
-  // 由 Bucket 回传的高亮行号，用于在编辑器中标记报错/警告行
-  const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
-
-  /** Bucket 在执行过程中请求高亮某一行时调用 */
-  const handleHighlightLine = useCallback((lineNumber: number) => {
-    setHighlightedLine(lineNumber);
-  }, []);
-
-  const handleShare = useCallback(async () => {
-    // 仅构造分享链接并复制到剪贴板，不修改当前页面 URL，避免丢失 ?id= 等浏览状态
-    const url = buildShareUrl(codeState.code, codeState.html);
-    const ok = await copyShareLink(url);
-    if (ok) {
+  const handleShare = async () => {
+    if (await copyShareLink(draft)) {
       setShareToast(true);
       setTimeout(() => setShareToast(false), 2000);
     }
-  }, [buildShareUrl, copyShareLink, codeState.code, codeState.html]);
+  };
 
-  /** 点击「运行」按钮：将草稿态提交为已提交态并递增 runNumber，触发 Bucket 重建 iframe */
-  const handleRun = useCallback(() => {
-    dispatch({ type: "runSandcastle" });
-    if (!galleryId) return;
-    const example = getGalleryItems().find(item => item.name === galleryId);
-    const stillExample = example && example.code === codeState.code && example.html === codeState.html;
-    if (!stillExample) clearGalleryId();
-  }, [clearGalleryId, codeState.code, codeState.html, dispatch, galleryId]);
+  const handleOpenEditor = (target: GalleryCategory) => {
+    dispatch({ type: "selectEditor", category: target });
+    setActiveView("editor");
+  };
 
-  /** 点击画廊卡片：直接运行示例，停留画廊视图即时查看效果，同时将 `?id=` 写入 URL */
-  const handleRunExample = useCallback(
-    (item: GalleryItem) => {
-      dispatch({ type: "setAndRun", code: item.code, html: item.html });
-      setGalleryId(item.name);
-    },
-    [dispatch, setGalleryId]
-  );
+  const handleRunExample = (item: GalleryItem) => {
+    dispatch({ type: "loadExample", item });
+  };
 
-  /** 点击画廊卡片上的代码图标：载入示例代码并切换到编辑器视图 */
-  const handleSelectExample = useCallback(
-    (item: GalleryItem) => {
-      handleRunExample(item);
-      setActiveView("editor");
-    },
-    [handleRunExample]
-  );
+  const handleSelectExample = (item: GalleryItem) => {
+    handleRunExample(item);
+    setActiveView("editor");
+  };
+
+  const handleHighlightLine = useCallback((line: number) => dispatch({ type: "highlight", line }), [dispatch]);
 
   // 控制台消息列表：由 Bucket 通过 postMessage 回传，ConsoleMirror 渲染
   const [consoleMessages, setConsoleMessages] = useState<ConsoleMessage[]>([]);
@@ -232,7 +137,12 @@ function App() {
       <VersionBar />
       {/* 水平方向可缩放面板组:左栏 | 中栏 | 右栏 */}
       <ResizablePanelGroup orientation="horizontal" className="h-auto min-h-0 flex-1">
-        <Sidebar activeView={activeView} onViewChange={setActiveView} />
+        <AppSidebar
+          activeView={activeView}
+          editorCategory={category}
+          onOpenGallery={setActiveView}
+          onOpenEditor={handleOpenEditor}
+        />
 
         {/* 中间主面板:主内容区 */}
         <ResizablePanel defaultSize={600} minSize={400} className="flex flex-col m-1.25!">
@@ -241,7 +151,7 @@ function App() {
               // 画廊模式:展示内置示例列表
               <Gallery
                 category={activeView}
-                activeId={galleryId}
+                activeId={committed.galleryId}
                 onRun={handleRunExample}
                 onSelect={handleSelectExample}
               />
@@ -277,28 +187,22 @@ function App() {
                     <Button onClick={handleShare} variant="outline" size="sm" title="分享链接">
                       <Icon icon="mdi:share-variant" className="text-sm" />
                     </Button>
-                    <Button variant="default" size="sm" onClick={handleRun}>
+                    <Button variant="default" size="sm" onClick={() => dispatch({ type: "run" })}>
                       <Icon icon="mdi:play" className="text-sm" />
                       运行
                     </Button>
                   </div>
                 </TabsList>
 
-                {/* 编辑器主体:按当前 Tab 绑定对应的草稿值与 onChange */}
-                <div className="flex-1 mt-0">
-                  <div className="h-full flex flex-col">
-                    <SandcastleEditor
-                      ref={editorRef}
-                      language={activeTab}
-                      value={activeTab === "javascript" ? codeState.code : codeState.html}
-                      highlightLine={activeTab === "javascript" ? highlightedLine : null}
-                      onChange={val => {
-                        dispatch(
-                          activeTab === "javascript" ? { type: "setCode", code: val } : { type: "setHtml", html: val }
-                        );
-                      }}
-                    />
-                  </div>
+                <div className="min-h-0 flex-1">
+                  <SandcastleEditor
+                    key={category}
+                    ref={editorRef}
+                    language={activeTab}
+                    value={draft[draftField]}
+                    highlightLine={draftField === "code" ? highlightedLine : null}
+                    onChange={value => dispatch({ type: "updateDraft", field: draftField, value })}
+                  />
                 </div>
               </Tabs>
             )}
@@ -314,9 +218,9 @@ function App() {
             {/* 右上面板:Bucket - iframe 内执行用户代码 */}
             <ResizablePanel minSize={20}>
               <Bucket
-                code={codeState.committedCode}
-                html={codeState.committedHtml}
-                runNumber={codeState.runNumber}
+                code={committed.code}
+                html={committed.html}
+                runNumber={runNumber}
                 highlightLine={handleHighlightLine}
                 appendConsole={appendConsole}
                 resetConsole={resetConsole}

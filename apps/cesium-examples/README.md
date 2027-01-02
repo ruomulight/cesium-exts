@@ -30,6 +30,7 @@ pnpm --filter cesium-examples preview
 
 - 点击画廊卡片直接运行示例，点击卡片上的代码图标进入编辑器。
 - 左侧 Cesium 和 OpenLayers 按钮分别打开对应的示例画廊。
+- 悬停或点击左侧代码图标，选择 Cesium 或 OpenLayers 编辑器。切换时会保留各自的草稿，并恢复上次运行的预览。草稿仅保留在当前页面中。
 - 编辑器分别编辑 JavaScript 和 HTML/CSS。修改后点击“运行”，预览 iframe 会重新加载并执行当前代码。
 - 展开预览下方的控制台查看运行日志、警告和错误。
 - 内置示例通过 `?id=<目录名>` 定位，例如 `?id=radar-scan`。复制地址栏链接即可分享该示例。

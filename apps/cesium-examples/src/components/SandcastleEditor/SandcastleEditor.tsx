@@ -72,7 +72,7 @@ const SandcastleEditor = forwardRef<SandcastleEditorHandle, SandcastleEditorProp
       editorRef.current = editor;
 
       // 注册 Prettier 格式化提供程序
-      monaco.languages.registerDocumentFormattingEditProvider("javascript", {
+      const formatter = monaco.languages.registerDocumentFormattingEditProvider("javascript", {
         async provideDocumentFormattingEdits(model: Monaco.editor.ITextModel) {
           const text = model.getValue();
           try {
@@ -99,6 +99,8 @@ const SandcastleEditor = forwardRef<SandcastleEditorHandle, SandcastleEditorProp
           }
         }
       });
+
+      editor.onDidDispose(() => formatter.dispose());
 
       // 添加格式化命令
       editor.addAction({

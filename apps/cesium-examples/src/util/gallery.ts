@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 
-import type { GalleryCategory, GalleryItem, SandcastleYamlConfig } from "@/types/sandcastle";
+import type { EditorSource, GalleryCategory, GalleryItem, SandcastleYamlConfig } from "@/types/sandcastle";
 
 import cesiumPlaceholderThumb from "../../gallery/cesium/placeholder-thumbnail.jpg";
 import openLayersPlaceholderThumb from "../../gallery/openlayers/placeholder-thumbnail.jpg";
@@ -43,7 +43,7 @@ function inlineExampleAssets(dir: string, code: string): string {
  * 扫描 gallery 目录下的 Sandcastle 示例，解析 sandcastle.yaml 并组装示例列表。
  * 仅收集 code 与 html 均存在的完整示例；顺序保持 glob 的字典序（按目录名）。
  */
-export function getGalleryItems(): GalleryItem[] {
+function collectGalleryItems(): GalleryItem[] {
   return Object.entries(yamlModules)
     .map(([yamlPath, text]) => {
       const dir = yamlPath.slice(0, yamlPath.length - "sandcastle.yaml".length);
@@ -75,4 +75,15 @@ export function getGalleryItems(): GalleryItem[] {
       };
     })
     .filter((item): item is GalleryItem => item !== null);
+}
+
+// glob 模块在本次加载中固定，首次进入画廊或打开示例链接时再解析一次。
+let galleryItems: readonly GalleryItem[] | undefined;
+
+export function getGalleryItems(): readonly GalleryItem[] {
+  return (galleryItems ??= collectGalleryItems());
+}
+
+export function getExampleSource({ code, html, name }: GalleryItem): EditorSource {
+  return { code, html, galleryId: name };
 }

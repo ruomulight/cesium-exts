@@ -1,5 +1,7 @@
 import { deflate, inflate } from "pako";
 
+import type { EditorContent } from "@/types/sandcastle";
+
 /**
  * 将用户代码嵌入运行模板。
  *
@@ -31,18 +33,7 @@ document.body.classList.remove("sandcastle-loading");
 }
 
 /**
- * Sandcastle 存档数据的结构。
- * 序列化时以 JSON 数组形式存储：索引 0 为 `code`，索引 1 为 `html`。
- */
-type SandcastleSaveData = {
-  /** 用户编写的 JavaScript/TypeScript 代码。 */
-  code: string;
-  /** 用户编写的自定义 HTML 片段。 */
-  html: string;
-};
-
-/**
- * 将 {@link SandcastleSaveData} 序列化为可嵌入 URL hash 的压缩 Base64 字符串。
+ * 将 {@link EditorContent} 序列化为可嵌入 URL hash 的压缩 Base64 字符串。
  *
  * **编码流程：**
  * 1. 将 `[code, html]` 序列化为 JSON 字符串。
@@ -55,7 +46,7 @@ type SandcastleSaveData = {
  * @param data - 包含 `code` 与 `html` 的存档对象。
  * @returns 无填充的 Base64 字符串，可直接用作 URL hash 的值。
  */
-export function makeCompressedBase64String(data: SandcastleSaveData) {
+export function makeCompressedBase64String(data: EditorContent) {
   // 数据以如下格式存储于 URL hash：
   // 对 JSON 数组进行 raw DEFLATE 压缩后再做 Base64 编码，索引 0 为 code，索引 1 为 html
   const { code, html } = data;
@@ -75,7 +66,7 @@ export function makeCompressedBase64String(data: SandcastleSaveData) {
 }
 
 /**
- * 将 URL hash 中的压缩 Base64 字符串还原为 {@link SandcastleSaveData}。
+ * 将 URL hash 中的压缩 Base64 字符串还原为 {@link EditorContent}。
  *
  * **解码流程：**
  * 1. 补全 Base64 末尾的 `=` 填充字符（编码时已去除）。
@@ -91,9 +82,9 @@ export function makeCompressedBase64String(data: SandcastleSaveData) {
  * 对应的编码函数为 {@link makeCompressedBase64String}。
  *
  * @param base64String - 来自 URL hash 的（无填充）Base64 字符串。
- * @returns 解码后的 {@link SandcastleSaveData} 对象，包含 `code` 与 `html`。
+ * @returns 解码后的 {@link EditorContent} 对象，包含 `code` 与 `html`。
  */
-export function decodeBase64Data(base64String: string): SandcastleSaveData {
+export function decodeBase64Data(base64String: string): EditorContent {
   // 数据以如下格式存储于 URL hash：
   // 对 JSON 数组进行 raw DEFLATE 压缩后再做 Base64 编码，索引 0 为 code，索引 1 为 html
 
