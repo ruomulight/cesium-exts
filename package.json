@@ -14,6 +14,7 @@
     "format:check": "prettier . --check",
     "test": "turbo test",
     "test:watch": "turbo test -- --watch",
+    "lockfile:update": "pnpm install --lockfile-only",
     "clean": "turbo clean && rimraf node_modules/.cache .turbo",
     "changeset": "changeset",
     "version": "changeset version",
