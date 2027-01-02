@@ -1,9 +1,8 @@
 import { useReducer } from "react";
 
-import type { EditorContent, EditorSource, GalleryCategory, GalleryItem } from "@/types/sandcastle";
+import type { EditorContent, EditorEntry, EditorSource, GalleryCategory } from "@/types/sandcastle";
 
 import { readInitialEditor } from "@/hooks/useUrlSharing";
-import { getExampleSource } from "@/util/gallery";
 
 import openLayersHtml from "../../gallery/openlayers/basic-map/index.html?raw";
 import openLayersCode from "../../gallery/openlayers/basic-map/main.js?raw";
@@ -53,7 +52,8 @@ type EditorAction =
   | { type: "selectEditor"; category: GalleryCategory }
   | { type: "updateDraft"; field: keyof EditorContent; value: string }
   | { type: "run" }
-  | { type: "loadExample"; item: GalleryItem }
+  | { type: "loadSource"; entry: EditorEntry }
+  | { type: "clearShare" }
   | { type: "highlight"; line: number };
 
 function createEditor(committed: EditorSource): EditorState {
@@ -102,8 +102,16 @@ function reducer(state: CodeState, action: EditorAction): CodeState {
       return startPreview(state, category, unchanged ? undefined : draft);
     }
 
-    case "loadExample":
-      return startPreview(state, action.item.category, getExampleSource(action.item));
+    case "loadSource":
+      return startPreview(state, action.entry.category, action.entry.source);
+
+    case "clearShare": {
+      // 从分享链接后退时移除来源标记，保留草稿和当前预览。
+      if (!committed.hash) return state;
+      const { code, html } = committed;
+      const editor = { draft, committed: { code, html } };
+      return { ...state, editors: { ...editors, [category]: editor } };
+    }
 
     case "highlight":
       return { ...state, highlightedLine: action.line };

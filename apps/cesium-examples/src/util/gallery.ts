@@ -1,6 +1,8 @@
 import { parse } from "yaml";
 
-import type { EditorSource, GalleryCategory, GalleryItem, SandcastleYamlConfig } from "@/types/sandcastle";
+import type { EditorEntry, GalleryCategory, GalleryItem, SandcastleYamlConfig } from "@/types/sandcastle";
+
+import { isGalleryCategory } from "@/types/sandcastle";
 
 import cesiumPlaceholderThumb from "../../gallery/cesium/placeholder-thumbnail.jpg";
 import openLayersPlaceholderThumb from "../../gallery/openlayers/placeholder-thumbnail.jpg";
@@ -51,7 +53,7 @@ function collectGalleryItems(): GalleryItem[] {
       const name = segments[segments.length - 2];
       const category = segments[2];
       // 忽略不属于已支持画廊的目录，避免将其他资源误当作示例。
-      if (category !== "cesium" && category !== "openlayers") return null;
+      if (!isGalleryCategory(category)) return null;
       const code = codeModules[`${dir}main.js`];
       const html = htmlModules[`${dir}index.html`];
       const thumbnailUrl = thumbModules[`${dir}thumbnail.jpg`] ?? placeholderThumbs[category];
@@ -63,8 +65,7 @@ function collectGalleryItems(): GalleryItem[] {
       }
 
       return {
-        // 保留既有 Cesium 链接；其他画廊加前缀以避免目录名冲突。
-        name: category === "openlayers" ? `openlayers/${name}` : name,
+        name: `${category}/${name}`,
         category,
         title: config.title,
         description: config.description,
@@ -84,6 +85,14 @@ export function getGalleryItems(): readonly GalleryItem[] {
   return (galleryItems ??= collectGalleryItems());
 }
 
-export function getExampleSource({ code, html, name }: GalleryItem): EditorSource {
-  return { code, html, galleryId: name };
+export function getExampleEntry({ category, code, html, name }: GalleryItem): EditorEntry {
+  return { category, source: { code, html, galleryId: name } };
+}
+
+export function findExampleEntry(id: string | null): EditorEntry | undefined {
+  if (!id) return;
+  // 早期 Cesium 链接只包含示例目录名。
+  const name = id.includes("/") ? id : `cesium/${id}`;
+  const example = getGalleryItems().find(item => item.name === name);
+  return example && getExampleEntry(example);
 }

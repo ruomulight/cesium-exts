@@ -15,7 +15,8 @@ import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useCodeState } from "@/hooks/useCodeState";
-import { useUrlSharing } from "@/hooks/useUrlSharing";
+import { rememberEditor, useUrlSharing } from "@/hooks/useUrlSharing";
+import { getExampleEntry } from "@/util/gallery";
 
 /** 主视图顶栏展示的库版本。 */
 const LIBRARY_VERSIONS = [
@@ -47,7 +48,6 @@ function VersionBar() {
 
 function App() {
   const [{ category, draft, committed, runNumber, highlightedLine }, dispatch] = useCodeState();
-  const copyShareLink = useUrlSharing(category, committed);
   const editorRef = useRef<SandcastleEditorHandle>(null);
 
   // 浏览画廊不会切换当前预览，选中示例后才加载对应引擎。
@@ -55,6 +55,16 @@ function App() {
   const [activeTab, setActiveTab] = useState("javascript");
   const draftField = activeTab === "javascript" ? "code" : "html";
   const [shareToast, setShareToast] = useState(false);
+
+  const copyShareLink = useUrlSharing(category, committed, entry => {
+    if (!entry) {
+      dispatch({ type: "clearShare" });
+      return;
+    }
+    dispatch({ type: "loadSource", entry });
+    setActiveView("editor");
+    setActiveTab("javascript");
+  });
 
   const handleShare = async () => {
     if (await copyShareLink(draft)) {
@@ -64,12 +74,13 @@ function App() {
   };
 
   const handleOpenEditor = (target: GalleryCategory) => {
+    rememberEditor(target);
     dispatch({ type: "selectEditor", category: target });
     setActiveView("editor");
   };
 
   const handleRunExample = (item: GalleryItem) => {
-    dispatch({ type: "loadExample", item });
+    dispatch({ type: "loadSource", entry: getExampleEntry(item) });
   };
 
   const handleSelectExample = (item: GalleryItem) => {

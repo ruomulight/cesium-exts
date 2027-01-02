@@ -1,58 +1,72 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useEffectEvent } from "react";
 
-import type { EditorContent, EditorSource, GalleryCategory } from "@/types/sandcastle";
+import type { EditorContent, EditorEntry, EditorSource, GalleryCategory } from "@/types/sandcastle";
 
-import { getExampleSource, getGalleryItems } from "@/util/gallery";
-import { decodeBase64Data, makeCompressedBase64String } from "@/util/Helpers";
+import { isGalleryCategory } from "@/types/sandcastle";
+import { buildPreviewUrl, createShareHash, parseShareHash } from "@/util/editorUrl";
+import { findExampleEntry } from "@/util/gallery";
+import { getBaseUrl } from "@/util/getBaseUrl";
 
-/** 有效的示例 ID 优先于分享代码，旧链接默认使用 Cesium。 */
+const EDITOR_KEY = "cesium-web-editor";
+
+function readPreferredEditor(): GalleryCategory {
+  try {
+    const stored = localStorage.getItem(EDITOR_KEY);
+    if (isGalleryCategory(stored)) return stored;
+  } catch {
+    // 浏览器可能禁用了本地存储。
+  }
+  return "cesium";
+}
+
+export function rememberEditor(category: GalleryCategory) {
+  try {
+    localStorage.setItem(EDITOR_KEY, category);
+  } catch {
+    // 无法保存偏好时仍允许在当前页面切换。
+  }
+}
+
+/** 示例和分享链接优先于旧版 editor 参数和本地偏好。 */
 export function readInitialEditor(): { category: GalleryCategory; source?: EditorSource } {
   const { searchParams, hash } = new URL(window.location.href);
-  const id = searchParams.get("id");
-  if (id) {
-    const example = getGalleryItems().find(item => item.name === id);
-    if (example) return { category: example.category, source: getExampleSource(example) };
-  }
-
-  const category = searchParams.get("editor") === "openlayers" ? "openlayers" : "cesium";
-  if (hash.length > 1) {
-    try {
-      return { category, source: { ...decodeBase64Data(hash.slice(1)), hash } };
-    } catch {
-      // 分享数据损坏时使用对应编辑器的默认模板。
+  const legacyEditor = searchParams.get("editor");
+  return (
+    findExampleEntry(searchParams.get("id")) ??
+    parseShareHash(hash, legacyEditor) ?? {
+      category: isGalleryCategory(legacyEditor) ? legacyEditor : readPreferredEditor()
     }
-  }
-  return { category };
+  );
 }
 
-/** 示例 ID 已包含分类。独立的 OpenLayers 编辑器使用查询参数，保留原有的 Cesium 链接格式。 */
-function setEditorParam(url: URL, category: GalleryCategory, galleryId?: string) {
-  if (category === "openlayers" && !galleryId) url.searchParams.set("editor", category);
-  else url.searchParams.delete("editor");
-}
+export function useUrlSharing(
+  category: GalleryCategory,
+  { galleryId, hash }: EditorSource,
+  onShareChange: (entry?: EditorEntry) => void
+) {
+  // 同一标签页打开分享链接或后退时，浏览器可能只更新 hash。
+  const handleHashChange = useEffectEvent(() => {
+    if (galleryId) return;
+    const entry = parseShareHash(window.location.hash);
+    if (entry || hash) onShareChange(entry);
+  });
 
-export function useUrlSharing(category: GalleryCategory, { galleryId, hash }: EditorSource) {
-  // 切换编辑器时一起恢复预览对应的示例或分享链接。
+  useEffect(() => {
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (galleryId) url.searchParams.set("id", galleryId);
-    else url.searchParams.delete("id");
-    setEditorParam(url, category, galleryId);
-    url.hash = hash ?? "";
-    if (url.href !== window.location.href) window.history.replaceState(null, "", url);
-  }, [category, galleryId, hash]);
+    // 迁移旧版普通编辑器链接。示例和分享代码不会修改用户偏好。
+    const legacyEditor = url.searchParams.get("editor");
+    if (!galleryId && !hash && isGalleryCategory(legacyEditor)) rememberEditor(legacyEditor);
 
-  /** 分享草稿时只携带编辑器类型和代码，不修改当前地址栏。 */
-  return useCallback(
-    (draft: EditorContent) => {
-      const url = new URL(window.location.href);
-      url.search = "";
-      setEditorParam(url, category);
-      url.hash = makeCompressedBase64String(draft);
-      return copyText(url.href);
-    },
-    [category]
-  );
+    const href = buildPreviewUrl(url.href, { galleryId, hash });
+    if (href !== url.href) window.history.replaceState(window.history.state, "", href);
+  }, [galleryId, hash]);
+
+  return useCallback((draft: EditorContent) => copyText(getBaseUrl() + createShareHash(category, draft)), [category]);
 }
 
 async function copyText(text: string): Promise<boolean> {

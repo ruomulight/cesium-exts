@@ -20,6 +20,7 @@ pnpm --filter cesium-examples dev
 ```bash
 pnpm --filter cesium-examples check-types
 pnpm --filter cesium-examples lint
+pnpm --filter cesium-examples test
 pnpm --filter cesium-examples build
 pnpm --filter cesium-examples preview
 ```
@@ -30,11 +31,12 @@ pnpm --filter cesium-examples preview
 
 - 点击画廊卡片直接运行示例，点击卡片上的代码图标进入编辑器。
 - 左侧 Cesium 和 OpenLayers 按钮分别打开对应的示例画廊。
-- 悬停或点击左侧代码图标，选择 Cesium 或 OpenLayers 编辑器。切换时会保留各自的草稿，并恢复上次运行的预览。草稿仅保留在当前页面中。
+- 悬停或点击左侧代码图标，选择 Cesium 或 OpenLayers 编辑器。首次访问默认使用 Cesium。普通切换保持根地址，浏览器通过 `localStorage` 记住手动选择的编辑器。打开示例或分享链接不会覆盖这项偏好。
+- 切换编辑器时会保留各自的草稿，并恢复上次运行的预览。草稿仅保留在当前页面中。
 - 编辑器分别编辑 JavaScript 和 HTML/CSS。修改后点击“运行”，预览 iframe 会重新加载并执行当前代码。
 - 展开预览下方的控制台查看运行日志、警告和错误。
-- 内置示例通过 `?id=<目录名>` 定位，例如 `?id=radar-scan`。复制地址栏链接即可分享该示例。
-- 编辑器的分享按钮将当前 JavaScript 和 HTML 压缩到 URL hash，并复制链接。打开链接可恢复代码。修改示例并运行后，地址栏中的示例 ID 会清除。
+- 内置示例通过 `?id=<引擎>/<示例目录名>` 定位，例如 `?id=cesium/radar-scan` 和 `?id=openlayers/basic-map`。旧链接 `?id=radar-scan` 仍可打开。
+- 分享按钮将编辑器类型、JavaScript 和 HTML 一起压缩到 URL hash。打开链接时，有效示例 ID 优先于分享代码，两者都优先于本地偏好。修改并运行后，地址栏会清除原示例或分享标识。
 - 开发时修改 `cesium-exts` 源码会触发当前预览重新运行。
 
 ## 目录结构
@@ -72,8 +74,7 @@ cesium-examples/
 
 ## 新增示例
 
-在 `gallery/cesium/<example-name>/` 下创建以下文件，目录名作为 URL 中的示例 ID。
-OpenLayers 示例使用同样的文件结构，放在 `gallery/openlayers/<example-name>/`；其 URL ID 为 `openlayers/<example-name>`，避免与 Cesium 示例重名。
+在 `gallery/cesium/<example-name>/` 或 `gallery/openlayers/<example-name>/` 下创建以下文件。示例 ID 取自相对于 `gallery/` 的目录路径。
 
 ```text
 my-example/

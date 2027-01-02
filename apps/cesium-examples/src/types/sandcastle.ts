@@ -19,7 +19,12 @@ export interface SandcastleYamlConfig {
 }
 
 /** 与 gallery 下的分类目录对应。 */
-export type GalleryCategory = "cesium" | "openlayers";
+const galleryCategories = ["cesium", "openlayers"] as const;
+export type GalleryCategory = (typeof galleryCategories)[number];
+
+export function isGalleryCategory(value: unknown): value is GalleryCategory {
+  return galleryCategories.some(category => category === value);
+}
 
 /** 画廊与正在预览的编辑器可以属于不同分类。 */
 export type ActiveView = "editor" | GalleryCategory;
@@ -35,11 +40,17 @@ export interface EditorSource extends EditorContent {
   hash?: string;
 }
 
+/** 打开示例和分享链接时，编辑器类型与源码一起加载。 */
+export interface EditorEntry {
+  category: GalleryCategory;
+  source: EditorSource;
+}
+
 /** Gallery 示例项的完整数据结构。 */
 export interface GalleryItem extends EditorContent {
   /** 示例所属画廊，与 gallery 下的目录对应 */
   category: GalleryCategory;
-  /** URL 示例标识；OpenLayers 示例带分类前缀 */
+  /** URL 示例标识，格式为 引擎/示例目录名 */
   name: string;
   /** 示例标题 */
   title: string;
